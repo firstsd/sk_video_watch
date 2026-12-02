@@ -1,7 +1,4 @@
-"""Small provider adapters. Only listing/API/channel pages are fetched by Python.
-
-The browser loads third-party players directly; this is not a video proxy.
-"""
+"""Load schedules and source references from the supported providers."""
 
 import asyncio
 import hashlib
@@ -15,12 +12,13 @@ import httpx
 from bs4 import BeautifulSoup
 
 PRIMARY_PROVIDERS = {
-    "streamed": "https://streamed.pk/category/football",
+    "ppv": "https://ppv.st/",
     "streamfree": "https://streamfree.top/",
     "fsl": "https://freestreams-live1g.pk/football-streamz5/",
 }
 PROVIDERS = {**PRIMARY_PROVIDERS, "bintv": "https://www.bintv.cc/"}
-NAMES = {"streamed": "Streamed", "streamfree": "StreamFree", "fsl": "FSL", "bintv": "BinTV"}
+NAMES = {"ppv": "PPV.st", "streamfree": "StreamFree", "fsl": "FSL", "bintv": "BinTV"}
+PPV_FEED = "https://api.ppv.st/api/streams"
 BINTV_FEED = "https://api.bintv.link/api/public/bintvjson"
 
 # BinTV groups NBA, college, and international games under the same category.
@@ -104,26 +102,47 @@ def event(provider, identifier, title, starts_at, league="", sport="football", *
     }
 
 
-def parse_streamed(data, sport="football"):
-    if not isinstance(data, list):
-        raise TypeError("Unexpected match response")
-    return [
-        event(
-            "streamed",
-            row["id"],
-            row["title"],
-            timestamp(row.get("date"), 1000),
-            "NBA" if sport == "basketball" else "Football",
-            sport=sport,
-            sources=row.get("sources") or [],
-            page_url=f"https://streamed.pk/category/{sport}",
-        )
-        for row in data
-        if isinstance(row, dict)
-        and row.get("id")
-        and row.get("title")
-        and row.get("category", sport) == sport
-    ]
+def parse_ppv(data):
+    if not isinstance(data, dict) or data.get("success") is not True:
+        raise ValueError("PPV.st listing request failed")
+    groups = data.get("streams")
+    if not isinstance(groups, list):
+        raise TypeError("Unexpected PPV.st listing format")
+
+    matches = {}
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        category = group.get("category")
+        if category not in ("Football", "Basketball"):
+            continue
+        rows = group.get("streams")
+        if not isinstance(rows, list):
+            raise TypeError("Unexpected PPV.st category format")
+        sport = "football" if category == "Football" else "basketball"
+        for row in rows:
+            if not isinstance(row, dict) or row.get("always_live"):
+                continue
+            slug, title, league = row.get("uri_name"), row.get("name"), row.get("tag")
+            if sport == "basketball" and league != "NBA":
+                continue
+            if not isinstance(title, str) or not title.strip():
+                continue
+            # Accept only path segments from the feed and build the URL on ppv.st.
+            if not isinstance(slug, str) or not re.fullmatch(r"[\w-]+(?:/[\w-]+)*", slug, re.ASCII):
+                continue
+            starts_at = timestamp(row.get("starts_at"))
+            matches[slug] = event(
+                "ppv",
+                slug,
+                title,
+                starts_at,
+                league,
+                sport=sport,
+                external_watch=True,
+                page_url=f"{PROVIDERS['ppv']}live/{slug}",
+            )
+    return list(matches.values())
 
 
 def parse_streamfree(data):
@@ -286,19 +305,8 @@ def failure(exc):
 async def load_provider(client, provider):
     if provider == "bintv":
         return parse_bintv(await fetch(client, BINTV_FEED))
-    if provider == "streamed":
-        results = await asyncio.gather(
-            fetch(client, "https://streamed.pk/api/matches/football"),
-            fetch(client, "https://streamed.pk/api/matches/basketball"),
-            return_exceptions=True,
-        )
-        rows = []
-        for sport, result in zip(("football", "basketball"), results):
-            if not isinstance(result, Exception):
-                rows.extend(parse_streamed(result, sport))
-        if not rows and all(isinstance(result, Exception) for result in results):
-            raise results[0]
-        return rows
+    if provider == "ppv":
+        return parse_ppv(await fetch(client, PPV_FEED))
     if provider == "streamfree":
         return parse_streamfree(await fetch(client, "https://streamfree.top/api/v1/streams"))
     return parse_fsl(await fetch(client, PROVIDERS["fsl"], as_json=False))
@@ -307,16 +315,15 @@ async def load_provider(client, provider):
 async def resolve(client, match):
     """Resolve only source references obtained from the known providers."""
     provider = match["provider"]
+    if match.get("external_watch"):
+        return {
+            "streams": [],
+            "warnings": [f"Open the match on {NAMES[provider]} to watch."],
+            "page_url": match["page_url"],
+        }
     tasks = []
     labels = []
-    if provider == "streamed":
-        for source in match.get("sources", [])[:12]:
-            if not isinstance(source, dict) or not source.get("source") or not source.get("id"):
-                continue
-            path = "/".join(quote(str(source[k]), safe="") for k in ("source", "id"))
-            tasks.append(fetch(client, f"https://streamed.pk/api/stream/{path}"))
-            labels.append(str(source["source"]))
-    elif provider == "streamfree":
+    if provider == "streamfree":
         key = quote(match["key"], safe="")
         tasks.append(fetch(client, f"https://streamfree.top/api/v1/sources/{key}"))
         labels.append("StreamFree")
@@ -333,20 +340,7 @@ async def resolve(client, match):
                 f"{label['label'] if isinstance(label, dict) else label}: {failure(data)}"
             )
             continue
-        if provider == "streamed" and isinstance(data, list):
-            for row in data:
-                if not isinstance(row, dict):
-                    continue
-                url = public_https(row.get("embedUrl"))
-                if url:
-                    quality = "HD" if row.get("hd") else "SD"
-                    streams.append(
-                        {
-                            "url": url,
-                            "label": f"{label} · {row.get('language') or 'Unknown language'} · {quality} · {row.get('streamNo', 1)}",
-                        }
-                    )
-        elif (
+        if (
             provider == "streamfree"
             and isinstance(data, dict)
             and isinstance(data.get("sources"), list)

@@ -78,12 +78,11 @@ the game you want. You can browse the backup schedule while your current video p
 the dropdown back to **All providers** restores the primary schedule. BinTV is fetched only when
 requested and coverage varies by game.
 
-The home page shows the schedule first. Select Arsenal, All football, or NBA, choose Watch on a
-match card to reveal the player, and select a source. StreamFree's listing feed supplies both soccer
-and basketball; basketball games appear in the NBA tab. The Streamed basketball adapter remains,
-but streamed.pk currently displays a closure notice and its listing endpoints redirect to the
-homepage. Source lookup has a 20-second request limit, with a live countdown while resolving,
-followed by video loading. Use the native play/fullscreen/volume controls.
+StreamFree and PPV.st list soccer and NBA games. PPV.st replaces the closed Streamed feed.
+Its **Watch on PPV.st** links open the match on the provider's site in a new tab.
+For in-app streams, select **Watch** on a match card to reveal the player and select a source.
+Source lookup has a 20-second request limit with a live countdown, followed by video loading.
+Use the native play/fullscreen/volume controls.
 Reload obtains a fresh media URL; Next source tries a different provider source. The provider and
 selected source remain visible in the Watch Room. Stop ends playback in the viewing browser.
 With hls.js, the default playback target is 2 minutes 30 seconds behind the provider, with
@@ -117,7 +116,7 @@ unsupported source displays an error; it never falls back to an embedded ad play
 labeled provider-website link opens that external site only if you choose it. Ads already encoded
 inside the broadcast can remain; this app does not identify or remove those video segments.
 
-Streamed and StreamFree provide source APIs. FSL's match listing and channel pages are parsed as
+StreamFree provides a source API. FSL's match listing and channel pages are parsed as
 HTML. An isolated browser on the Python host observes normal media requests behind these sources.
 Discovery has a timeout, blocks downloads and window.open, and closes its browsing context when
 finished. It does not reuse your Chrome profile or browser login. Some providers require browser
@@ -255,5 +254,5 @@ rejection, DNS pinning/redirect checks, unknown resource rejection, and refusal 
 Live playback requires a separate browser check; successful listing retrieval is not evidence
 that a stream works. No Arsenal broadcast or full-match reliability claim is implied by unit tests.
 
-References: [Streamed API](https://streamed.pk/docs), [StreamFree API](https://streamfree.top/api),
+References: [PPV.st schedule](https://api.ppv.st/api/streams), [StreamFree API](https://streamfree.top/api),
 [hls.js](https://github.com/video-dev/hls.js), [uv projects](https://docs.astral.sh/uv/guides/projects/).

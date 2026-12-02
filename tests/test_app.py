@@ -11,8 +11,8 @@ def test_pages_and_unknown_match_are_handled_without_live_network(monkeypatch):
 
     def handler(request):
         assert "authorization" not in request.headers
-        if request.url.host == "streamed.pk":
-            return httpx.Response(200, json=[])
+        if request.url.host == "api.ppv.st":
+            return httpx.Response(200, json={"success": True, "streams": []})
         if request.url.host == "streamfree.top":
             return httpx.Response(200, json={"streams": []})
         return httpx.Response(200, text='<table><tbody id="myTable"></tbody></table>')

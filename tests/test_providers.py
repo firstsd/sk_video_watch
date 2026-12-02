@@ -7,7 +7,7 @@ from app.main import Catalog
 from app.providers import (
     parse_frames,
     parse_fsl,
-    parse_streamed,
+    parse_ppv,
     parse_streamfree,
     public_https,
     resolve,
@@ -45,41 +45,34 @@ def test_keeps_https_embed_query():
     assert public_https(url) == url
 
 
-def test_providers_normalize_seconds_and_milliseconds():
-    streamed = parse_streamed([{"id": "one", "title": "Arsenal vs Chelsea", "date": 1788607800000}])
-    streamfree = parse_streamfree(
-        {
-            "streams": [
-                {
-                    "stream_key": "one",
-                    "name": "Arsenal vs Chelsea",
-                    "category": "soccer",
-                    "match_timestamp": 1788607800,
-                    "sources": [],
-                }
-            ]
-        }
-    )
-    assert streamed[0]["starts_at"] == streamfree[0]["starts_at"] == 1788607800
-    assert streamed[0]["id"] != streamfree[0]["id"]
+def ppv_feed(category, *rows):
+    return {"success": True, "streams": [{"category": category, "streams": list(rows)}]}
 
 
-def test_streamed_basketball_is_labeled_for_nba_view():
-    rows = parse_streamed(
-        [
-            {
-                "id": "nba-one",
-                "title": "Seattle SuperSonics vs Portland Trail Blazers",
-                "category": "basketball",
-                "date": 1792888200000,
-                "sources": [{"source": "hotel", "id": "nba-one"}],
-            }
-        ],
-        "basketball",
+def test_ppv_lists_nba_games_with_links_to_the_public_site():
+    game = {
+        "name": "Charlotte Hornets vs. Boston Celtics",
+        "uri_name": "nba/2026-12-02/cha-bos",
+        "starts_at": 1796257800,
+        "tag": "NBA",
+        "iframe": "https://embed.example/cha-bos",
+    }
+    (match,) = parse_ppv(
+        ppv_feed(
+            "Basketball",
+            game,
+            dict(game, tag="College Basketball", uri_name="cbb/other"),
+            dict(game, always_live=True),
+            dict(game, uri_name="https://example.com"),
+            dict(game, uri_name="../../vip"),
+        )
     )
-    assert rows[0]["sport"] == "basketball"
-    assert rows[0]["league"] == "NBA"
-    assert rows[0]["page_url"] == "https://streamed.pk/category/basketball"
+    assert match["sport"] == "basketball"
+    assert match["league"] == "NBA"
+    assert match["starts_at"] == 1796257800
+    assert match["external_watch"] is True
+    assert match["page_url"] == "https://ppv.st/live/nba/2026-12-02/cha-bos"
+    assert "sources" not in match
 
 
 def test_streamfree_mixed_feed_keeps_soccer_and_basketball_separate():
@@ -120,8 +113,8 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
 
     def handler(request):
         calls.append(str(request.url))
-        if request.url.host == "streamed.pk":
-            return httpx.Response(301, headers={"Location": "https://streamed.pk/"})
+        if request.url.host == "api.ppv.st":
+            return httpx.Response(503)
         if request.url.host == "streamfree.top":
             if request.url.path == "/api/v1/streams":
                 assert not request.url.query
@@ -153,7 +146,7 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
             match = listing["matches"][0]
             assert match["sport"] == "basketball"
             assert match["league"] == "NBA"
-            assert listing["providers"][0]["error"] == "Provider returned HTTP 301"
+            assert listing["providers"][0]["error"] == "Provider returned HTTP 503"
             assert listing["providers"][1]["count"] == 1
             source = (await catalog.streams(match["id"]))["streams"][0]
             assert source["url"] == embed
@@ -166,7 +159,7 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
             assert source["discovery_referer"] == (
                 f"https://streamfree.top/player/basketball/{key}"
             )
-            assert len(calls) == 5
+            assert len(calls) == 4
 
     run(scenario())
 
@@ -178,6 +171,7 @@ def test_fsl_extracts_matches_and_only_known_channel_host():
       <a href="http://127.0.0.1/admin">Local</a><a href="https://unrelated.example/">Ad</a></td>
       </tr></tbody></table>""")
     assert rows[0]["league"] == "FA Cup"
+    assert rows[0]["starts_at"] == 1788607800
     assert rows[0]["channels"] == [
         {"label": "Sports", "url": "https://freestreams-live1g.pk/sports/"}
     ]
@@ -214,11 +208,18 @@ def test_catalog_partial_failure_and_cache():
 
     def handler(request):
         calls.append(str(request.url))
-        if request.url.host == "streamed.pk":
-            if request.url.path.endswith("/basketball"):
-                return httpx.Response(200, json=[])
+        if request.url.host == "api.ppv.st":
+            assert request.url.path == "/api/streams"
             return httpx.Response(
-                200, json=[{"id": "one", "title": "Arsenal vs Chelsea", "sources": []}]
+                200,
+                json=ppv_feed(
+                    "Football",
+                    {
+                        "uri_name": "pl/ars-che",
+                        "name": "Arsenal vs Chelsea",
+                        "tag": "Premier League",
+                    },
+                ),
             )
         if request.url.host == "streamfree.top":
             return httpx.Response(503)
@@ -230,40 +231,36 @@ def test_catalog_partial_failure_and_cache():
             first, second = await asyncio.gather(catalog.listing(), catalog.listing())
             assert first is second
             assert len(first["matches"]) == 1
+            (match,) = first["matches"]
+            assert match["sport"] == "football"
+            assert match["external_watch"] is True
+            assert match["league"] == "Premier League"
+            assert match["page_url"] == "https://ppv.st/live/pl/ars-che"
             assert first["providers"][1]["error"] == "Provider returned HTTP 503"
-            assert "sources" not in first["matches"][0]
-            assert len(calls) == 4
+            assert (await catalog.streams(match["id"]))["streams"] == []
+            assert len(calls) == 3  # External matches do not fetch a player.
 
     run(scenario())
 
 
 def test_resolver_preserves_working_source_when_another_fails():
     def handler(request):
-        if "/alpha/" in request.url.path:
+        if request.url.path == "/one":
             return httpx.Response(503)
         return httpx.Response(
             200,
-            json=[
-                {"embedUrl": "https://player.example/watch", "language": "English", "hd": True},
-                {"embedUrl": "javascript:alert(1)"},
-            ],
+            text='<article><iframe src="https://player.example/watch"></iframe></article>',
         )
 
     async def scenario():
-        match = parse_streamed(
-            [
-                {
-                    "id": "match",
-                    "title": "A vs B",
-                    "sources": [{"source": "alpha", "id": "one"}, {"source": "echo", "id": "two"}],
-                }
-            ]
-        )[0]
+        (match,) = parse_fsl("""<table id="myTable"><tr><td class="event-title">A vs B</td>
+            <td class="buttoncontainer"><a href="/one">Source 1</a><a href="/two">Source 2</a>
+            </td></tr></table>""")
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             data = await resolve(client, match)
         assert len(data["streams"]) == 1
-        assert "English" in data["streams"][0]["label"]
-        assert data["warnings"] == ["alpha: Provider returned HTTP 503"]
+        assert data["streams"][0]["label"] == "Source 2"
+        assert data["warnings"] == ["Source 1: Provider returned HTTP 503"]
 
     run(scenario())
 

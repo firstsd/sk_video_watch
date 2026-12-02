@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const names = {streamed: 'Streamed', streamfree: 'StreamFree', fsl: 'FSL', bintv: 'BinTV'};
+const names = {ppv: 'PPV.st', streamfree: 'StreamFree', fsl: 'FSL', bintv: 'BinTV'};
 const feedQuery = provider => provider === 'bintv' ? '?backup=true' : '';
 let listingQuery = '';
 let matches = [], sportView = 'arsenal', selected = null, sources = [], sourceIndex = 0;
@@ -56,9 +56,18 @@ function renderMatches() {
     } else kickoff.textContent = 'Time unavailable';
     const details = element('div');
     details.append(element('h3', 'match-title', match.title), element('span', 'competition', match.league));
-    const watch = element('button', '', selected?.id === match.id ? 'Selected' : 'Watch →');
+    const watch = match.external_watch
+      ? element('a', 'external-watch', `Watch on ${names[match.provider]} ↗`)
+      : element('button', '', selected?.id === match.id ? 'Selected' : 'Watch →');
     watch.setAttribute('aria-label', `Watch ${match.title} on ${names[match.provider]}`);
-    watch.addEventListener('click', () => selectMatch(match));
+    if (match.external_watch) {
+      watch.href = match.page_url;
+      watch.target = '_blank';
+      watch.rel = 'noopener noreferrer';
+      watch.setAttribute('aria-label', `Watch ${match.title} on ${names[match.provider]} (opens in a new tab)`);
+    } else {
+      watch.addEventListener('click', () => selectMatch(match));
+    }
     const thumbnail = element('div', `match-art art-${match.sport}`);
     thumbnail.setAttribute('aria-hidden', 'true');
     thumbnail.append(element('span', 'art-league', match.league || 'FOOTBALL'), element('span', 'art-play', '▶'), element('span', 'art-provider', names[match.provider]));
