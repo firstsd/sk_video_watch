@@ -6,8 +6,7 @@ from app.media import MediaService
 from app.playback import playback_settings_from_environment
 
 
-@pytest.mark.parametrize("backup", [False, True])
-def test_play_sends_configured_settings_to_player(monkeypatch, backup):
+def test_play_sends_configured_settings_to_player(monkeypatch):
     monkeypatch.setenv("MATCHDAY_AUTH_ENABLED", "false")
     monkeypatch.setenv("MATCHDAY_LIVE_TARGET_SECONDS", "100")
     monkeypatch.setenv("MATCHDAY_LIVE_MAX_SECONDS", "130")
@@ -23,10 +22,9 @@ def test_play_sends_configured_settings_to_player(monkeypatch, backup):
 
     monkeypatch.setattr(MediaService, "start", start)
     with TestClient(app) as client:
-        catalog = app.state.backup_catalog if backup else app.state.catalog
-        monkeypatch.setattr(catalog, "streams", streams)
+        monkeypatch.setattr(app.state.catalog, "streams", streams)
         response = client.post(
-            f"/api/matches/m1/play/s1?backup={str(backup).lower()}",
+            "/api/matches/m1/play/s1",
             headers={"X-Matchday-Request": "1"},
         )
         assert response.status_code == 200

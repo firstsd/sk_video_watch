@@ -43,3 +43,23 @@ main:has(.theater:not([hidden])) .fixtures { max-width: 1536px; margin: auto; pa
   main:has(.theater:not([hidden])) .fixtures { padding-inline: 16px }
   .theater .connection, .theater .watch-info { margin-inline: 16px }
 }
+
+.channel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  border: 1px solid #264258;
+  border-radius: 12px;
+  background: linear-gradient(110deg, #112e47, #121c28);
+}
+.channel h3 { margin: 0 0 4px; font-size: 16px }
+.channel span { color: #b7ccec; font-size: 12px }
+.channel button { white-space: nowrap; background: #e0edff; color: #112e47 }
+.channel button:hover:enabled { background: white }
+@media (max-width: 600px) {
+  .channel { padding: 12px; gap: 10px }
+  .channel h3 { font-size: 14px }
+  .channel button { padding: 10px; font-size: 12px }
+}

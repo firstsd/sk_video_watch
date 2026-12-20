@@ -309,5 +309,10 @@ test('theater mode keeps the player and switching only offers in-app games in th
     selected = matches[0];
     updateMatchSwitcher();
   `, context);
-  assert.deepEqual(nodes.get('switch-match').children.map(option => option.value), ['', 'another']);
+  const options = () => nodes.get('switch-match').children.map(option => option.value);
+  assert.deepEqual(options(), ['', 'golazo', 'another']);
+  vm.runInContext('selected = golazo; updateMatchSwitcher();', context);
+  assert.deepEqual(options(), ['', 'current', 'another']);
+  vm.runInContext('selected = matches[3]; updateMatchSwitcher();', context);
+  assert.deepEqual(options(), ['']);
 });

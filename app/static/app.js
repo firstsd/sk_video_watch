@@ -1,7 +1,9 @@
 const $ = (id) => document.getElementById(id);
-const names = {ppv: 'PPV.st', streamfree: 'StreamFree', fsl: 'FSL', bintv: 'BinTV'};
-const feedQuery = provider => provider === 'bintv' ? '?backup=true' : '';
-let listingQuery = '';
+const names = {ppv: 'PPV.st', streamfree: 'StreamFree', fsl: 'FSL', golazo: 'CBS Sports'};
+const golazo = {
+  id: 'golazo', provider: 'golazo', sport: 'football', title: 'CBS Sports Golazo Network',
+  page_url: 'https://www.cbssports.com/watch/cbs-sports-golazo-network',
+};
 let matches = [], sportView = 'arsenal', selected = null, sources = [], sourceIndex = 0;
 let selectionRequest = 0, listingRequest = 0;
 let playbackRequest = 0;
@@ -81,11 +83,12 @@ function updateMatchSwitcher() {
   const menu = $('switch-match');
   const options = matches.filter(match => !match.external_watch &&
     match.id !== selected?.id && match.sport === selected?.sport);
+  if (selected?.sport === 'football' && selected.id !== golazo.id) options.unshift(golazo);
   const prompt = element('option', '', 'Switch match');
   prompt.value = '';
   menu.replaceChildren(prompt);
   for (const match of options) {
-    const option = element('option', '', `${names[match.provider]} · ${match.title}`);
+    const option = element('option', '', match === golazo ? match.title : `${names[match.provider]} · ${match.title}`);
     option.value = match.id;
     menu.append(option);
   }
@@ -99,6 +102,7 @@ function theaterMode(enabled) {
 
 function setSport(view) {
   sportView = view;
+  $('golazo-channel').hidden = view === 'nba';
   $('arsenal').setAttribute('aria-pressed', String(view === 'arsenal'));
   $('football').setAttribute('aria-pressed', String(view === 'football'));
   $('nba').setAttribute('aria-pressed', String(view === 'nba'));
@@ -107,20 +111,10 @@ function setSport(view) {
 
 async function loadMatches() {
   const request = ++listingRequest;
-  const query = feedQuery($('provider').value);
-  if (query !== listingQuery) {
-    matches = [];
-    updateMatchSwitcher();
-    $('matches').replaceChildren();
-    $('result-count').textContent = 'Loading listings…';
-    $('provider-status').replaceChildren();
-    $('updated').textContent = '';
-  }
-  listingQuery = query;
   $('refresh').disabled = true;
   $('matches').setAttribute('aria-busy', 'true');
   try {
-    const data = await getJSON('/api/matches' + query);
+    const data = await getJSON('/api/matches');
     if (request !== listingRequest) return;
     matches = data.matches;
     renderMatches();
@@ -177,7 +171,7 @@ async function selectMatch(match) {
   renderMatches();
   $('stage').scrollIntoView({behavior: 'smooth', block: 'start'});
   try {
-    const data = await getJSON(`/api/matches/${encodeURIComponent(match.id)}/streams` + feedQuery(match.provider));
+    const data = await getJSON(`/api/matches/${encodeURIComponent(match.id)}/streams`);
     if (request !== selectionRequest) return;
     sources = data.streams;
     sourceIndex = Math.max(0, sources.findIndex(source => source.url === previousSource));
@@ -238,7 +232,7 @@ async function playSource() {
     };
     updateCountdown();
     countdown = setInterval(updateCountdown, 250);
-    const response = await fetch(`/api/matches/${encodeURIComponent(selected.id)}/play/${encodeURIComponent(source.id)}` + feedQuery(selected.provider), {
+    const response = await fetch(`/api/matches/${encodeURIComponent(selected.id)}/play/${encodeURIComponent(source.id)}`, {
       method: 'POST', headers: {'X-Matchday-Request': '1'}, signal: AbortSignal.timeout(20000),
     });
     const data = await response.json();
@@ -263,13 +257,12 @@ $('arsenal').addEventListener('click', () => setSport('arsenal'));
 $('football').addEventListener('click', () => setSport('football'));
 $('nba').addEventListener('click', () => setSport('nba'));
 $('search').addEventListener('input', renderMatches);
-$('provider').addEventListener('change', () => {
-  if (feedQuery($('provider').value) !== listingQuery) loadMatches();
-  else renderMatches();
-});
+$('provider').addEventListener('change', renderMatches);
+$('watch-golazo').addEventListener('click', () => selectMatch(golazo));
 $('refresh').addEventListener('click', loadMatches);
 $('switch-match').addEventListener('change', event => {
-  const match = matches.find(item => item.id === event.target.value && !item.external_watch);
+  const match = event.target.value === golazo.id ? golazo
+    : matches.find(item => item.id === event.target.value && !item.external_watch);
   if (match) selectMatch(match);
 });
 try { theaterMode(localStorage.getItem('matchday.theater') === 'true'); } catch { /* Storage may be disabled. */ }

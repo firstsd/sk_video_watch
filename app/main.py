@@ -14,15 +14,22 @@ from fastapi.staticfiles import StaticFiles
 from app.auth import Credentials, access_error, auth_enabled_from_environment
 from app.media import MediaService
 from app.playback import playback_settings_from_environment
-from app.providers import NAMES, PRIMARY_PROVIDERS, PROVIDERS, failure, load_provider, resolve
+from app.providers import (
+    GOLAZO_NAME,
+    GOLAZO_PAGE,
+    NAMES,
+    PROVIDERS,
+    failure,
+    load_provider,
+    resolve,
+)
 
 STATIC = Path(__file__).parent / "static"
 
 
 class Catalog:
-    def __init__(self, client, providers=PRIMARY_PROVIDERS):
+    def __init__(self, client):
         self.client = client
-        self.providers = tuple(providers)
         self.lock = asyncio.Lock()
         self.expires = 0
         self.snapshot = None
@@ -35,11 +42,11 @@ class Catalog:
             if self.snapshot is not None and time.monotonic() < self.expires:
                 return self.snapshot
             results = await asyncio.gather(
-                *(load_provider(self.client, name) for name in self.providers),
+                *(load_provider(self.client, name) for name in PROVIDERS),
                 return_exceptions=True,
             )
             matches, statuses = [], []
-            for name, result in zip(self.providers, results):
+            for name, result in zip(PROVIDERS, results):
                 error = failure(result) if isinstance(result, Exception) else None
                 rows = [] if error else result
                 matches.extend(rows)
@@ -57,8 +64,7 @@ class Catalog:
             self.stream_cache.clear()
             self.snapshot = {
                 "matches": [
-                    {k: v for k, v in m.items() if k not in ("sources", "channels", "key")}
-                    for m in matches
+                    {k: v for k, v in m.items() if k not in ("channels", "key")} for m in matches
                 ],
                 "providers": statuses,
                 "fetched_at": datetime.now(UTC).isoformat(),
@@ -67,6 +73,13 @@ class Catalog:
             return self.snapshot
 
     async def streams(self, match_id):
+        # This channel is independent of fixtures and works during schedule outages.
+        if match_id == "golazo":
+            return {
+                "streams": [{"id": "live", "label": GOLAZO_NAME, "url": GOLAZO_PAGE}],
+                "page_url": GOLAZO_PAGE,
+                "warnings": [],
+            }
         await self.listing()
         match = self.matches.get(match_id)
         if match is None:
@@ -92,7 +105,6 @@ async def lifespan(app):
         limits=httpx.Limits(max_connections=20),
     ) as client:
         app.state.catalog = Catalog(client)
-        app.state.backup_catalog = Catalog(client, ("bintv",))
         app.state.media = MediaService()
         try:
             yield
@@ -131,25 +143,21 @@ async def health():
     return JSONResponse({"status": "ok"}, headers={"Cache-Control": "no-store"})
 
 
-def catalog_for(request, backup):
-    return request.app.state.backup_catalog if backup else request.app.state.catalog
-
-
 @app.get("/api/matches")
-async def matches(request: Request, backup: bool = False):
-    return await catalog_for(request, backup).listing()
+async def matches(request: Request):
+    return await request.app.state.catalog.listing()
 
 
 @app.get("/api/matches/{match_id}/streams")
-async def streams(match_id: str, request: Request, backup: bool = False):
-    return await catalog_for(request, backup).streams(match_id)
+async def streams(match_id: str, request: Request):
+    return await request.app.state.catalog.streams(match_id)
 
 
 @app.post("/api/matches/{match_id}/play/{source_id}")
-async def play(match_id: str, source_id: str, request: Request, backup: bool = False):
+async def play(match_id: str, source_id: str, request: Request):
     try:
         async with asyncio.timeout(20):
-            data = await catalog_for(request, backup).streams(match_id)
+            data = await request.app.state.catalog.streams(match_id)
             source = next((item for item in data["streams"] if item["id"] == source_id), None)
             if not source:
                 raise HTTPException(404, "Source changed. Refresh the match.")

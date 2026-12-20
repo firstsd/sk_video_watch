@@ -26,7 +26,7 @@ from fastapi.responses import Response, StreamingResponse
 from playwright.async_api import Error as BrowserError
 from playwright.async_api import async_playwright
 
-from app.providers import public_https
+from app.providers import GOLAZO_PAGE, fetch, parse_golazo, public_https
 
 
 def browser_environment():
@@ -362,7 +362,16 @@ class MediaService:
                     await asyncio.gather(*tasks, return_exceptions=True)
 
     async def start(self, source):
-        url, headers = await self.discover(source)
+        if source["url"] == GOLAZO_PAGE:
+            try:
+                url = parse_golazo(await fetch(self.client, GOLAZO_PAGE, as_json=False))
+            except (ValueError, httpx.HTTPError) as exc:
+                raise HTTPException(
+                    502, "CBS Sports Golazo is unavailable. Retry or visit CBS Sports."
+                ) from exc
+            headers = {}
+        else:
+            url, headers = await self.discover(source)
         try:
             browser_http = False
             try:

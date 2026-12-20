@@ -72,11 +72,16 @@ and restarting the server revokes the old credentials. See [MDN's authentication
 
 ## Watching
 
-If the primary feed is missing a game or buffering, choose **BinTV (backup)** from the provider
-dropdown under **Find your match**. Choose Arsenal, All football, or NBA, then click **Watch** on
-the game you want. You can browse the backup schedule while your current video plays. Switching
-the dropdown back to **All providers** restores the primary schedule. BinTV is fetched only when
-requested and coverage varies by game.
+On the **Arsenal** or **All football** tab, choose **Watch live** beside
+[CBS Sports Golazo Network](https://www.cbssports.com/watch/cbs-sports-golazo-network).
+This free U.S. channel carries select live games, highlights and analysis. Its programming
+is independent of the schedule filters. The channel does not guarantee coverage of a
+particular match. You can also select it from **Switch match** while watching football.
+
+Matchday reads the live playlist published on the CBS watch page only when you start the
+channel. It uses the same video player, buffer settings and health display as other in-app
+streams. The channel can start even if fixture providers are unavailable. Broadcast ads
+may play. If the feed is unavailable, **Visit provider website** opens the CBS player.
 
 StreamFree and PPV.st list soccer and NBA games. PPV.st replaces the closed Streamed feed.
 Its **Watch on PPV.st** links open the match on the provider's site in a new tab.
@@ -98,6 +103,15 @@ the wait. The player gives up waiting about 15 seconds after video first becomes
 It keeps downloading during playback, targeting up to 3 minutes ahead. When the stream
 offers multiple quality levels, automatic selection leaves bandwidth in reserve.
 Native HLS fallback uses the browser's buffering policy.
+
+### Local ABC and NBC broadcasts
+
+A laptop needs a TV tuner and antenna to receive over-the-air TV. Check the stations
+available at your home with [AntennaWeb](https://www.antennaweb.org/) before buying equipment.
+A network tuner such as [HDHomeRun](https://info.hdhomerun.com/info/getting_started)
+connects to an antenna by coaxial cable and to your home router by Ethernet. Scan the
+channels with the tuner and verify reception in its app. Matchday does not yet have a
+tuner integration. A future integration would need a home server with access to the tuner.
 
 ### Adjust playback buffering
 

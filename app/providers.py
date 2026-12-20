@@ -3,59 +3,23 @@
 import asyncio
 import hashlib
 import ipaddress
+import json
 import math
 import re
-from datetime import UTC, datetime
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
 from bs4 import BeautifulSoup
 
-PRIMARY_PROVIDERS = {
+PROVIDERS = {
     "ppv": "https://ppv.st/",
     "streamfree": "https://streamfree.top/",
     "fsl": "https://freestreams-live1g.pk/football-streamz5/",
 }
-PROVIDERS = {**PRIMARY_PROVIDERS, "bintv": "https://www.bintv.cc/"}
-NAMES = {"ppv": "PPV.st", "streamfree": "StreamFree", "fsl": "FSL", "bintv": "BinTV"}
+NAMES = {"ppv": "PPV.st", "streamfree": "StreamFree", "fsl": "FSL"}
 PPV_FEED = "https://api.ppv.st/api/streams"
-BINTV_FEED = "https://api.bintv.link/api/public/bintvjson"
-
-# BinTV groups NBA, college, and international games under the same category.
-NBA_TEAMS = {
-    "atlanta hawks",
-    "boston celtics",
-    "brooklyn nets",
-    "charlotte hornets",
-    "chicago bulls",
-    "cleveland cavaliers",
-    "dallas mavericks",
-    "denver nuggets",
-    "detroit pistons",
-    "golden state warriors",
-    "houston rockets",
-    "indiana pacers",
-    "los angeles clippers",
-    "la clippers",
-    "los angeles lakers",
-    "la lakers",
-    "memphis grizzlies",
-    "miami heat",
-    "milwaukee bucks",
-    "minnesota timberwolves",
-    "new orleans pelicans",
-    "new york knicks",
-    "oklahoma city thunder",
-    "orlando magic",
-    "philadelphia 76ers",
-    "phoenix suns",
-    "portland trail blazers",
-    "sacramento kings",
-    "san antonio spurs",
-    "toronto raptors",
-    "utah jazz",
-    "washington wizards",
-}
+GOLAZO_PAGE = "https://www.cbssports.com/watch/cbs-sports-golazo-network"
+GOLAZO_NAME = "CBS Sports Golazo Network"
 
 
 def public_https(value):
@@ -172,64 +136,26 @@ def parse_streamfree(data):
     return result
 
 
-def parse_bintv(data):
-    groups = ("Live Events", "Upcoming Events")
-    if not isinstance(data, dict) or not any(group in data for group in groups):
-        raise ValueError("Missing BinTV event listings")
-    matches = {}
-    for group in groups:
-        rows = data.get(group, [])
-        if not isinstance(rows, list):
-            raise TypeError("Invalid BinTV event listings")
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            key, title = row.get("ID"), row.get("Name")
-            if (
-                not isinstance(key, str)
-                or not key
-                or key in matches
-                or not isinstance(title, str)
-                or not title.strip()
+def parse_golazo(html):
+    """Read only the live channel CBS publishes in the watch page's VideoObject."""
+    for script in BeautifulSoup(html, "html.parser").select('script[type="application/ld+json"]'):
+        try:
+            video = json.loads(script.string or "")
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(video, dict) or video.get("@type") != "VideoObject":
+            continue
+        company = video.get("productionCompany")
+        if not isinstance(company, dict) or company.get("name") != GOLAZO_NAME:
+            continue
+        url = public_https(video.get("contentUrl"))
+        if url:
+            parts = urlsplit(url)
+            if parts.hostname == "dai.google.com" and re.fullmatch(
+                r"/linear/hls/event/[a-zA-Z0-9_-]+/master[.]m3u8", parts.path
             ):
-                continue
-            if row.get("Category") == "Soccer":
-                sport, league = "football", "Football"
-            elif row.get("Category") == "NBA":
-                sport, league = "basketball", "NBA"
-            elif row.get("Category") == "Basketball":
-                teams = re.split(r"\s+(?:vs\.?|@|at)\s+", title.strip().casefold())
-                if len(teams) != 2 or not all(team in NBA_TEAMS for team in teams):
-                    continue
-                sport, league = "basketball", "NBA"
-            else:
-                continue
-            try:
-                start = (
-                    datetime.strptime(row["Date"], "%Y-%m-%d %H:%M UTC")
-                    .replace(tzinfo=UTC)
-                    .timestamp()
-                )
-            except (KeyError, TypeError, ValueError):
-                start = None
-            sources = {}
-            entries = row.get("Streams")
-            for i, item in enumerate(entries if isinstance(entries, list) else [], 1):
-                url = public_https(item.get("Iframe")) if isinstance(item, dict) else None
-                if url and urlsplit(url).hostname == "bintv-sources.pages.dev":
-                    label = item.get("Name") or f"Source {i}"
-                    sources.setdefault(url, {"url": url, "label": f"BinTV · {label}"})
-            matches[key] = event(
-                "bintv",
-                key,
-                title,
-                start,
-                league,
-                sport=sport,
-                sources=list(sources.values()),
-                page_url="https://bintv-cc.pages.dev/?" + urlencode({"src": key, "t": title}),
-            )
-    return list(matches.values())
+                return url
+    raise ValueError("CBS did not publish the Golazo live playlist")
 
 
 def parse_fsl(html):
@@ -287,8 +213,6 @@ async def fetch(client, url, as_json=True):
             chunks.extend(chunk)
             if len(chunks) > 4_000_000:
                 raise ValueError("Provider response too large")
-        import json
-
         return json.loads(chunks) if as_json else chunks.decode("utf-8", errors="replace")
 
 
@@ -303,8 +227,6 @@ def failure(exc):
 
 
 async def load_provider(client, provider):
-    if provider == "bintv":
-        return parse_bintv(await fetch(client, BINTV_FEED))
     if provider == "ppv":
         return parse_ppv(await fetch(client, PPV_FEED))
     if provider == "streamfree":
@@ -332,7 +254,7 @@ async def resolve(client, match):
             tasks.append(fetch(client, channel["url"], as_json=False))
             labels.append(channel)
     results = await asyncio.gather(*tasks, return_exceptions=True)
-    streams = [dict(s) for s in match["sources"]] if provider == "bintv" else []
+    streams = []
     warnings = []
     for label, data in zip(labels, results):
         if isinstance(data, Exception):
