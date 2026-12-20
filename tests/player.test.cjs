@@ -28,6 +28,7 @@ class Video extends EventTarget {
 }
 
 class Hls {
+  static DefaultConfig = {fragLoadPolicy: {default: {maxLoadTimeMs: 120000}}};
   static Events = {MEDIA_ATTACHED: 'attached', MANIFEST_PARSED: 'manifest', LEVEL_UPDATED: 'level', FRAG_LOADED: 'fragment', ERROR: 'error'};
   static ErrorTypes = {NETWORK_ERROR: 'networkError', MEDIA_ERROR: 'mediaError'};
   static isSupported() { return true; }
@@ -50,19 +51,97 @@ class Hls {
   destroy() {}
 }
 
-function setup() {
+function setup(initial = {}) {
   const nodes = new Map();
   const document = {
-    createElement: () => new Video(),
+    createElement: () => Object.assign(new Video(), initial),
     getElementById(id) {
       if (!nodes.has(id)) nodes.set(id, {textContent: '', dataset: {}, replaceChildren() {}});
       return nodes.get(id);
     },
   };
-  const context = vm.createContext({document, window: {Hls}, Hls, performance, setInterval: () => 1, clearInterval() {}});
+  let now = 0, update;
+  const context = vm.createContext({
+    document, window: {Hls}, Hls, performance: {now: () => now},
+    setInterval(fn) { update = fn; return 1; }, clearInterval() { update = null; },
+  });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../app/static/player.js'), 'utf8') + '\nthis.Player = DirectPlayer;', context);
-  return {player: new context.Player(), nodes};
+  return {player: new context.Player(), nodes, tick(ms = 0) { now += ms; update?.(); }};
 }
+
+function prepareLive(windowSeconds = 60, target = 18) {
+  const state = setup({readyState: 0, paused: true, currentTime: 0});
+  const {player} = state;
+  player.start('/media/playlist', {...playbackSettings, startup_buffer_seconds: target});
+  const {video, hls} = player;
+  video.currentTime = 42;
+  video.readyState = 4;
+  video.buffered = {length: 1, start: () => 42, end: () => 48};
+  hls.emit(Hls.Events.MANIFEST_PARSED);
+  hls.emit(Hls.Events.LEVEL_UPDATED, {
+    details: {live: true, totalduration: windowSeconds, targetduration: 6},
+  });
+  video.dispatchEvent(new Event('canplay'));
+  return {...state, video, hls};
+}
+
+test('live startup waits for contiguous playable video and respects manual pause', () => {
+  const {player, video, nodes, tick} = prepareLive();
+  assert.equal(video.paused, true);
+  assert.match(nodes.get('player-status').textContent, /6.0 of 18 s/);
+  assert.equal(nodes.get('video-window').textContent, '60 s');
+  video.buffered = {length: 2, start: i => [42, 56][i], end: i => [48, 78][i]};
+  tick(2000);
+  assert.equal(video.paused, true);
+  video.buffered = {length: 1, start: () => 42, end: () => 59.98};
+  tick(1000);
+  assert.equal(video.paused, false);
+  video.pause();
+  tick(20000);
+  assert.equal(video.paused, true);
+  player.stop();
+  assert.equal(nodes.get('video-window').textContent, '—');
+});
+
+test('a short live window can build a reserve over a playlist refresh', () => {
+  const {video, tick, nodes} = prepareLive(12);
+  assert.equal(video.paused, true);
+  assert.match(nodes.get('player-status').textContent, /6.0 of 12 s/);
+  video.buffered.end = () => 54;
+  tick(6000);
+  assert.equal(video.paused, false);
+});
+
+test('zero reserve and a viewer pressing play avoid extra waiting', () => {
+  assert.equal(prepareLive(60, 0).video.paused, false);
+  const {video, tick} = prepareLive();
+  video.play();
+  video.dispatchEvent(new Event('play'));
+  video.pause();
+  tick(16000);
+  assert.equal(video.paused, true);
+});
+
+test('a slow stream starts after 15 seconds of preparing and reports sustained slow delivery', () => {
+  const {video, hls, nodes, tick} = prepareLive();
+  tick(14999);
+  assert.equal(video.paused, true);
+  tick(1);
+  assert.equal(video.paused, false);
+  assert.equal(hls.options.fragLoadPolicy.default.maxTimeToFirstByteMs, 15000);
+  assert.equal(hls.options.fragLoadPolicy.default.maxLoadTimeMs, 120000);
+  for (let sn = 1; sn <= 3; sn++) {
+    hls.emit(Hls.Events.FRAG_LOADED, {
+      frag: {type: 'main', sn, duration: 6, stats: {loading: {start: 0, end: 6900}}},
+    });
+  }
+  video.currentTime += 1;
+  tick(1000);
+  assert.match(nodes.get('health-summary').textContent, /SD source/);
+  video.currentTime += 1;
+  tick(60000);
+  assert.doesNotMatch(nodes.get('health-summary').textContent, /SD source/);
+});
 
 test('media recovery preserves the existing source and does not prematurely pause the video', () => {
   const {player, nodes} = setup();
@@ -184,4 +263,51 @@ test('source countdown uses elapsed time and clears its timer on timeout', async
   await pending;
   assert.match(nodes.get('player-status').textContent, /within 20 seconds/);
   assert.equal(timers.size, 0);
+});
+
+test('theater mode keeps the player and switching only offers in-app games in the same sport', () => {
+  const nodes = new Map(), storage = new Map();
+  const node = () => ({
+    children: [], attributes: {}, handlers: {}, classes: new Set(),
+    get classList() {
+      return {
+        toggle: (name, on) => on ? this.classes.add(name) : this.classes.delete(name),
+        contains: name => this.classes.has(name),
+      };
+    },
+    addEventListener(event, fn) { this.handlers[event] = fn; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    replaceChildren(...items) { this.children = items; },
+    append(item) { this.children.push(item); },
+    scrollIntoView() {},
+  });
+  const document = {
+    createElement: node,
+    getElementById(id) { if (!nodes.has(id)) nodes.set(id, node()); return nodes.get(id); },
+  };
+  const context = vm.createContext({
+    document,
+    localStorage: {getItem: key => storage.get(key), setItem: (key, value) => storage.set(key, value)},
+    DirectPlayer: class { stop() { assert.fail('Changing size must keep the current video'); } },
+  });
+  const source = fs.readFileSync(path.join(__dirname, '../app/static/app.js'), 'utf8');
+  vm.runInContext(source.replace(/\nloadMatches\(\);\s*$/, '\n'), context);
+  const button = nodes.get('theater');
+  button.handlers.click();
+  assert.equal(button.attributes['aria-pressed'], 'true');
+  assert.equal(storage.get('matchday.theater'), 'true');
+  assert.ok(nodes.get('watch-room').classes.has('theater'));
+  button.handlers.click();
+  assert.equal(button.attributes['aria-pressed'], 'false');
+  vm.runInContext(`
+    matches = [
+      {id:'current', sport:'football', provider:'streamfree'},
+      {id:'another', sport:'football', provider:'fsl'},
+      {id:'elsewhere', sport:'football', provider:'ppv', external_watch:true},
+      {id:'nba', sport:'basketball', provider:'streamfree'},
+    ];
+    selected = matches[0];
+    updateMatchSwitcher();
+  `, context);
+  assert.deepEqual(nodes.get('switch-match').children.map(option => option.value), ['', 'another']);
 });

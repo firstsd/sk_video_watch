@@ -25,5 +25,6 @@ def playback_settings_from_environment():
         "live_target_seconds": target,
         "live_max_seconds": maximum,
         "forward_buffer_seconds": read_seconds("MATCHDAY_FORWARD_BUFFER_SECONDS", 180),
+        "startup_buffer_seconds": read_seconds("MATCHDAY_STARTUP_BUFFER_SECONDS", 18, minimum=0),
         "back_buffer_seconds": read_seconds("MATCHDAY_BACK_BUFFER_SECONDS", 30, minimum=0),
     }

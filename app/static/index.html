@@ -20,9 +20,18 @@
   <main>
     <section id="watch-room" class="watch" aria-labelledby="watch-title" hidden>
       <div class="player-column">
-        <div id="screen" class="screen"></div>
+        <div class="stage" id="stage">
+          <div id="screen" class="screen"></div>
+          <div class="view-controls">
+            <select id="switch-match" aria-label="Switch in-app match" disabled><option>Switch match</option></select>
+            <button id="theater" aria-pressed="false" aria-controls="screen">
+              <svg width="20" height="16" viewBox="0 0 20 16" aria-hidden="true"><rect x="1" y="2" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+              Theater mode
+            </button>
+          </div>
+        </div>
         <section class="connection" aria-labelledby="playback-title">
-          <div class="connection-heading"><h3 id="playback-title">Video health</h3><span id="video-state">Stopped</span></div>
+          <div class="connection-heading"><h3 id="playback-title">Video health</h3><span class="fine-print">Live window · <span id="video-window">—</span></span><span id="video-state">Stopped</span></div>
           <dl class="connection-readings">
             <div><dt>Buffer ahead</dt><dd id="video-buffer">—</dd></div>
             <div><dt>Delay behind live</dt><dd id="video-delay">—</dd></div>
@@ -32,7 +41,7 @@
             <div><dt>Video request errors</dt><dd id="video-errors">—</dd></div>
           </dl>
           <p id="health-summary" class="health-summary" role="status">Waiting for playback measurements.</p><p class="fine-print">Green · healthy &nbsp; Amber · watch closely &nbsp; Red · needs attention. These are playback indicators, not an ISP speed test.</p>
-          <details class="connection-help"><summary>What do these numbers mean?</summary><p class="fine-print"><strong>Buffer ahead:</strong> downloaded video ready to play. Under 2 seconds is red, 2–5 seconds amber, and 5+ seconds green while playing. A low buffer increases the risk of a pause.</p><p class="fine-print"><strong>Chunk download:</strong> milliseconds to fetch a piece of video (1,000 ms = 1 second). Green means it downloaded in less than half its playback duration; red means it took longer to download than to watch.</p><p class="fine-print"><strong>Live delay:</strong> seconds behind the provider’s live edge. This stays neutral: a longer delay does not necessarily mean a bad connection and is not stadium-to-screen delay.</p><p class="fine-print"><strong>Interruptions and request errors:</strong> totals for this playback. Colors reflect current buffering or errors in the last 30 seconds, so a recovered stream can return to green. Dropped frames show a recent rendering percentage; above 1% is amber, above 5% red. Startup, pause, and seeking are not low-buffer alerts. These guides cannot identify whether a problem comes from your device, network, or provider.</p></details>
+          <details class="connection-help"><summary>What do these numbers mean?</summary><p class="fine-print"><strong>Buffer ahead:</strong> downloaded video ready to play. Under 2 seconds is red, 2–5 seconds amber, and 5+ seconds green while playing. A low buffer increases the risk of a pause.</p><p class="fine-print"><strong>Chunk download:</strong> milliseconds to fetch a piece of video (1,000 ms = 1 second). Green means it downloaded in less than half its playback duration; red means it took longer to download than to watch.</p><p class="fine-print"><strong>Live window</strong> shows how many seconds the provider currently offers. A short window can limit your reserve even with a large forward buffer. If downloads stay slower than playback, try SD or another source.</p><p class="fine-print"><strong>Live delay:</strong> seconds behind the provider’s live edge. This stays neutral: a longer delay does not necessarily mean a bad connection and is not stadium-to-screen delay.</p><p class="fine-print"><strong>Interruptions and request errors:</strong> totals for this playback. Colors reflect current buffering or errors in the last 30 seconds, so a recovered stream can return to green. Dropped frames show a recent rendering percentage; above 1% is amber, above 5% red. Startup, pause, and seeking are not low-buffer alerts. These guides cannot identify whether a problem comes from your device, network, or provider.</p></details>
         </section>
       </div>
       <div class="watch-info">

@@ -82,18 +82,28 @@ StreamFree and PPV.st list soccer and NBA games. PPV.st replaces the closed Stre
 Its **Watch on PPV.st** links open the match on the provider's site in a new tab.
 For in-app streams, select **Watch** on a match card to reveal the player and select a source.
 Source lookup has a 20-second request limit with a live countdown, followed by video loading.
-Use the native play/fullscreen/volume controls.
+Choose **Theater mode** under the video to fill the browser width while keeping the browser
+controls visible. Click it again for the normal layout. The browser remembers this choice when
+local storage is available. Resizing keeps the current video and its buffer.
+**Switch match** lists other in-app games for the current sport from the loaded schedule,
+including games outside the team or search filter. Changing games starts a new stream.
+Use the video's own controls for play, volume and fullscreen.
 Reload obtains a fresh media URL; Next source tries a different provider source. The provider and
 selected source remain visible in the Watch Room. Stop ends playback in the viewing browser.
 With hls.js, the default playback target is 2 minutes 30 seconds behind the provider, with
 a catch-up threshold of 3 minutes. Short live playlists bring the target closer to live.
-Playback starts as soon as there is playable video and downloads ahead, with a default
-forward buffer target of 3 minutes. Native HLS fallback uses the browser's buffering policy.
+The player aims for 18 seconds of consecutive playable video before starting. This is a
+quantity of video, so a fast connection may fill it in a few seconds. Press Play to skip
+the wait. The player gives up waiting about 15 seconds after video first becomes playable.
+It keeps downloading during playback, targeting up to 3 minutes ahead. When the stream
+offers multiple quality levels, automatic selection leaves bandwidth in reserve.
+Native HLS fallback uses the browser's buffering policy.
 
 ### Adjust playback buffering
 
 Add or update the settings from [the commented playback example](deploy/playback.env.example)
 in the file for your deployment. Missing settings use the defaults shown in the example.
+Set `MATCHDAY_STARTUP_BUFFER_SECONDS=0` to start immediately as in earlier versions.
 
 | Deployment | Settings file |
 | --- | --- |
@@ -145,13 +155,18 @@ low-buffer alerts. These are playback indicators, not measurements of your ISP s
 | Reading | Meaning |
 | --- | --- |
 | Buffer ahead | Seconds of downloaded video available beyond the playhead |
+| Live window | How much video the current live playlist makes available to download |
 | Behind stream live edge | Estimated delay behind the provider's live playlist; not stadium-to-screen delay |
 | Last video segment download | Time to download an actual video fragment through the Python relay |
 | Stalls / time stalled | Playback interruptions and their duration, excluding initial startup, pause, and seeking |
 | Dropped / total frames | Frames the browser could not present compared with total video frames |
 | Video request errors | Media/playlist network request errors reported by hls.js, including retried errors |
 
-A shrinking buffer followed by stalls indicates the player is running out of video. Dropped frames
+A 60-second live window with 6-second segments gives a starting target of about 54 seconds
+behind live, even with a 180-second forward buffer. Raising that setting cannot make older
+segments available. If recent chunks consistently take longer to download than to watch,
+try a lower-quality source such as SD, or use **Next source**. A bigger reserve can cover
+brief slowdowns but eventually runs out if downloads stay slow. Dropped frames
 with a healthy buffer can point to decoding/rendering trouble on the device. These observations do
 not uniquely identify ISP vs provider problems, and cannot detect every frozen picture already
 encoded in the upstream broadcast. Video request errors are not IP packet loss; no ICMP ping or

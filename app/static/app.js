@@ -27,6 +27,7 @@ async function getJSON(url) {
 }
 
 function renderMatches() {
+  updateMatchSwitcher();
   const search = $('search').value.trim().toLowerCase();
   const provider = $('provider').value;
   const filtered = matches.filter(m =>
@@ -76,6 +77,26 @@ function renderMatches() {
   }
 }
 
+function updateMatchSwitcher() {
+  const menu = $('switch-match');
+  const options = matches.filter(match => !match.external_watch &&
+    match.id !== selected?.id && match.sport === selected?.sport);
+  const prompt = element('option', '', 'Switch match');
+  prompt.value = '';
+  menu.replaceChildren(prompt);
+  for (const match of options) {
+    const option = element('option', '', `${names[match.provider]} · ${match.title}`);
+    option.value = match.id;
+    menu.append(option);
+  }
+  menu.disabled = !options.length;
+}
+
+function theaterMode(enabled) {
+  $('watch-room').classList.toggle('theater', enabled);
+  $('theater').setAttribute('aria-pressed', String(enabled));
+}
+
 function setSport(view) {
   sportView = view;
   $('arsenal').setAttribute('aria-pressed', String(view === 'arsenal'));
@@ -89,6 +110,7 @@ async function loadMatches() {
   const query = feedQuery($('provider').value);
   if (query !== listingQuery) {
     matches = [];
+    updateMatchSwitcher();
     $('matches').replaceChildren();
     $('result-count').textContent = 'Loading listings…';
     $('provider-status').replaceChildren();
@@ -153,7 +175,7 @@ async function selectMatch(match) {
   $('reload-player').disabled = true;
   $('next-source').disabled = true;
   renderMatches();
-  $('screen').scrollIntoView({behavior: 'smooth', block: 'start'});
+  $('stage').scrollIntoView({behavior: 'smooth', block: 'start'});
   try {
     const data = await getJSON(`/api/matches/${encodeURIComponent(match.id)}/streams` + feedQuery(match.provider));
     if (request !== selectionRequest) return;
@@ -246,6 +268,17 @@ $('provider').addEventListener('change', () => {
   else renderMatches();
 });
 $('refresh').addEventListener('click', loadMatches);
+$('switch-match').addEventListener('change', event => {
+  const match = matches.find(item => item.id === event.target.value && !item.external_watch);
+  if (match) selectMatch(match);
+});
+try { theaterMode(localStorage.getItem('matchday.theater') === 'true'); } catch { /* Storage may be disabled. */ }
+$('theater').addEventListener('click', () => {
+  const enabled = !$('watch-room').classList.contains('theater');
+  theaterMode(enabled);
+  try { localStorage.setItem('matchday.theater', String(enabled)); } catch { /* Session only. */ }
+  $('stage').scrollIntoView({block: 'start'});
+});
 $('source-select').addEventListener('change', () => {sourceIndex = Number($('source-select').value); playSource();});
 $('next-source').addEventListener('click', () => {sourceIndex = (sourceIndex + 1) % sources.length; playSource();});
 $('reload-player').addEventListener('click', () => {if (selected) selectMatch(selected);});

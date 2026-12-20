@@ -12,6 +12,7 @@ def test_play_sends_configured_settings_to_player(monkeypatch, backup):
     monkeypatch.setenv("MATCHDAY_LIVE_TARGET_SECONDS", "100")
     monkeypatch.setenv("MATCHDAY_LIVE_MAX_SECONDS", "130")
     monkeypatch.setenv("MATCHDAY_FORWARD_BUFFER_SECONDS", "110")
+    monkeypatch.setenv("MATCHDAY_STARTUP_BUFFER_SECONDS", "12")
     monkeypatch.setenv("MATCHDAY_BACK_BUFFER_SECONDS", "0")
 
     async def streams(match_id):
@@ -35,6 +36,7 @@ def test_play_sends_configured_settings_to_player(monkeypatch, backup):
                 "live_target_seconds": 100,
                 "live_max_seconds": 130,
                 "forward_buffer_seconds": 110,
+                "startup_buffer_seconds": 12,
                 "back_buffer_seconds": 0,
             },
         }
@@ -45,6 +47,7 @@ def test_play_sends_configured_settings_to_player(monkeypatch, backup):
     [
         ("MATCHDAY_LIVE_MAX_SECONDS", "150"),
         ("MATCHDAY_FORWARD_BUFFER_SECONDS", "0"),
+        ("MATCHDAY_STARTUP_BUFFER_SECONDS", "-1"),
         ("MATCHDAY_BACK_BUFFER_SECONDS", "1.5"),
     ],
 )

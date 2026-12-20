@@ -58,7 +58,8 @@ esac
     )
     (project / "uvicorn.py").write_text(
         "import json, os, sys\n"
-        "names = ['MATCHDAY_PASSWORD', 'MATCHDAY_FORWARD_BUFFER_SECONDS']\n"
+        "names = ['MATCHDAY_PASSWORD', 'MATCHDAY_FORWARD_BUFFER_SECONDS', "
+        "'MATCHDAY_STARTUP_BUFFER_SECONDS']\n"
         "print(json.dumps([sys.argv[1:], *[os.environ[name] for name in names]]))\n"
     )
 
@@ -78,7 +79,8 @@ esac
     password = "literal $(exit 99) #=' & $HOME"
     custom = (
         "MATCHDAY_PORT=8123\nMATCHDAY_AUTH_ENABLED=true\n"
-        f"MATCHDAY_PASSWORD={password}\nMATCHDAY_FORWARD_BUFFER_SECONDS=110"
+        f"MATCHDAY_PASSWORD={password}\nMATCHDAY_FORWARD_BUFFER_SECONDS=110\n"
+        "MATCHDAY_STARTUP_BUFFER_SECONDS=12"
     )
     settings.write_text(custom)
     run("install")
@@ -89,10 +91,11 @@ esac
         capture_output=True,
         text=True,
     )
-    arguments, actual_password, forward_buffer = json.loads(process.stdout)
+    arguments, actual_password, forward_buffer, startup_buffer = json.loads(process.stdout)
     assert arguments[arguments.index("--port") + 1] == "8123"
     assert actual_password == password
     assert forward_buffer == "110"
+    assert startup_buffer == "12"
     assert password.encode() not in plist.read_bytes()
 
     monkeypatch.setenv("TEST_SYNC_EXIT", "42")

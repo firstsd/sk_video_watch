@@ -5,3 +5,41 @@
 @media(max-width:600px){.topbar{height:auto;flex-wrap:wrap;padding:16px;gap:16px}.brand{font-size:23px}.topbar input{width:100%;order:2;margin:0;padding:11px 17px}.personal{display:block;margin-left:auto;font-size:9px}main{padding:25px 16px}.section-heading h2{font-size:24px}.section-heading button{font-size:11px;padding:10px 12px}.matches{grid-template-columns:1fr;gap:26px}.filters{gap:8px}.tabs button{font-size:12px;padding:10px 12px}.filters select{max-width:130px;font-size:11px;padding:10px}.list-meta{font-size:10px}.match{margin:0;padding:0}.match.selected{outline-offset:6px}.connection{padding:16px}.connection-readings{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 12px}.connection-readings dd{font-size:17px}.screen{border-radius:8px}.watch{gap:20px}.watch-info h2{font-size:22px}footer{padding:22px 16px;flex-direction:column}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media(max-width:1050px){.watch>.player-column{display:contents}.watch .screen{order:0}.watch .watch-info{order:1}.watch .connection{order:2}}
+
+.stage, .view-controls { min-width: 0 }
+.screen { grid-template: minmax(0, 1fr) / minmax(0, 1fr) }
+.view-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  gap: 10px;
+}
+.view-controls select { font-size: 13px; width: 168px; padding: 9px 12px }
+.view-controls button { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap }
+#theater[aria-pressed=true] { background: var(--text); color: var(--bg) }
+.connection-heading { flex-wrap: wrap }
+main:has(.theater:not([hidden])) { padding-inline: 0; max-width: none }
+main:has(.theater:not([hidden])) .fixtures { max-width: 1536px; margin: auto; padding-inline: 36px }
+.theater > .player-column { display: contents }
+.theater .screen {
+  aspect-ratio: auto;
+  height: min(56.25vw, calc(100vh - 60px));
+  height: min(56.25vw, calc(100svh - 60px));
+  border-radius: 0;
+}
+.theater .view-controls { padding-inline: 16px; max-width: 1464px; margin: auto }
+.theater .stage { grid-column: 1 / -1 }
+@media (min-width: 1051px) {
+  .theater { grid-template-columns: 1fr minmax(0, 1080px) 350px 1fr; gap: 18px }
+  .theater .connection { grid-column: 2; margin-top: 0 }
+  .theater .watch-info { grid-column: 3; padding: 0 }
+}
+@media (max-width: 1050px) {
+  .theater .connection, .theater .watch-info { margin: 0 36px }
+}
+@media (max-width: 600px) {
+  .view-controls button, .view-controls select { font-size: 12px; padding: 10px }
+  main:has(.theater:not([hidden])) .fixtures { padding-inline: 16px }
+  .theater .connection, .theater .watch-info { margin-inline: 16px }
+}
