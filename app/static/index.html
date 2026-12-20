@@ -33,6 +33,7 @@
         <section class="connection" aria-labelledby="playback-title">
           <div class="connection-heading"><h3 id="playback-title">Video health</h3><span class="fine-print">Live window · <span id="video-window">—</span></span><span id="video-state">Stopped</span></div>
           <dl class="connection-readings">
+            <div><dt>Server video cache</dt><dd id="server-reserve">—</dd></div>
             <div><dt>Buffer ahead</dt><dd id="video-buffer">—</dd></div>
             <div><dt>Delay behind live</dt><dd id="video-delay">—</dd></div>
             <div><dt>Video chunk download</dt><dd id="video-segment">—</dd></div>
@@ -64,7 +65,7 @@
       <div class="filters">
         <div class="tabs" role="group" aria-label="Sport and team filter"><button id="arsenal" aria-pressed="true">Arsenal</button><button id="football" aria-pressed="false">All football</button><button id="nba" aria-pressed="false">NBA</button></div>
         
-        <select id="provider" aria-label="Provider"><option value="">All providers</option><option value="ppv">PPV.st (external)</option><option value="streamfree">StreamFree</option><option value="fsl">FSL</option></select>
+        <select id="provider" aria-label="Provider"><option value="">All providers</option><option value="ppv">PPV.st (external)</option><option value="streamfree">StreamFree</option><option value="fsl">FSL</option><option value="daddylive">DaddyLive (experimental)</option></select>
       </div>
       <aside id="golazo-channel" class="channel" aria-label="Free soccer channel">
         <div>

@@ -172,3 +172,17 @@ async def play(match_id: str, source_id: str, request: Request):
 @app.get("/api/media/{session}/{key}")
 async def media(session: str, key: str, request: Request):
     return await request.app.state.media.resource(session, key, request.headers.get("range"))
+
+
+@app.get("/api/reserve/{session}")
+async def reserve_status(session: str, request: Request):
+    service = request.app.state.media
+    if session not in service.playbacks:
+        raise HTTPException(410, "Playback expired.")
+    return service.reserve.status(session)
+
+
+@app.delete("/api/media/{session}")
+async def stop_media(session: str, request: Request):
+    request.app.state.media.stop(session)
+    return {"status": "stopped"}

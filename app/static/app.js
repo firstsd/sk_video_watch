@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const names = {ppv: 'PPV.st', streamfree: 'StreamFree', fsl: 'FSL', golazo: 'CBS Sports'};
+const names = {ppv: 'PPV.st', streamfree: 'StreamFree', fsl: 'FSL', daddylive: 'DaddyLive', golazo: 'CBS Sports'};
 const golazo = {
   id: 'golazo', provider: 'golazo', sport: 'football', title: 'CBS Sports Golazo Network',
   page_url: 'https://www.cbssports.com/watch/cbs-sports-golazo-network',
@@ -7,6 +7,8 @@ const golazo = {
 let matches = [], sportView = 'arsenal', selected = null, sources = [], sourceIndex = 0;
 let selectionRequest = 0, listingRequest = 0;
 let playbackRequest = 0;
+let activeSession = null;
+let reserveTimer = null;
 let resolvingVideo = null;
 const directPlayer = new DirectPlayer();
 const dateFormat = new Intl.DateTimeFormat('en-US', {timeZone: 'America/Los_Angeles', month: 'short', day: 'numeric'});
@@ -145,8 +147,36 @@ function sourceStatus(message = '') {
   $('source-status').hidden = !message;
 }
 
+function releaseSession(session) {
+  if (session) fetch(`/api/media/${encodeURIComponent(session)}`, {
+    method: 'DELETE', headers: {'X-Matchday-Request': '1'}, keepalive: true,
+  }).catch(() => {});
+}
+
+function monitorReserve(session) {
+  if (!session) return;
+  const update = async () => {
+    try {
+      const data = await getJSON(`/api/reserve/${encodeURIComponent(session)}`);
+      if (activeSession !== session) return;
+      $('server-reserve').textContent = data.enabled
+        ? `${data.segments} segments · ${(data.bytes / 1048576).toFixed(1)} MB`
+        : 'Disabled';
+    } catch {
+      if (activeSession === session) $('server-reserve').textContent = 'Unavailable';
+    }
+  };
+  update();
+  reserveTimer = setInterval(update, 4000);
+}
+
 function clearPlayer(message) {
   playbackRequest++;
+  clearInterval(reserveTimer);
+  reserveTimer = null;
+  releaseSession(activeSession);
+  activeSession = null;
+  $('server-reserve').textContent = '—';
   $('player-status').setAttribute('data-tone', 'neutral');
   directPlayer.stop();
   const placeholder = element('div', 'placeholder');
@@ -225,6 +255,10 @@ async function playSource() {
   $('stop-player').disabled = false;
   $('watch-source').textContent = `Selected source · ${source.label}`;
   $('watch-source').hidden = false;
+  if (selected.provider === 'daddylive') {
+    $('original').href = source.url;
+    $('original').textContent = 'Open channel on DaddyLive (may show ads) ↗';
+  }
   const previous = resolvingVideo;
   let release;
   const current = new Promise(resolve => { release = resolve; });
@@ -251,9 +285,14 @@ async function playSource() {
       method: 'POST', headers: {'X-Matchday-Request': '1'}, signal: AbortSignal.timeout(20000),
     });
     const data = await response.json();
-    if (request !== playbackRequest) return;
+    if (request !== playbackRequest) {
+      if (response.ok) releaseSession(data.session);
+      return;
+    }
     if (!response.ok) throw new Error(data.detail || 'Direct playback unavailable');
     directPlayer.start(data.url, data.playback_settings);
+    activeSession = data.session || null;
+    monitorReserve(activeSession);
   } catch (error) {
     if (request !== playbackRequest) return;
     const message = error.name === 'TimeoutError'
@@ -292,4 +331,9 @@ $('source-select').addEventListener('change', () => {sourceIndex = Number($('sou
 $('next-source').addEventListener('click', () => {sourceIndex = (sourceIndex + 1) % sources.length; playSource();});
 $('reload-player').addEventListener('click', () => {if (selected) selectMatch(selected);});
 $('stop-player').addEventListener('click', () => {clearPlayer('Playback stopped.'); $('player-status').textContent = 'Select a source or reload to start again.';});
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', event => {
+    if (!event.persisted) releaseSession(activeSession);
+  });
+}
 loadMatches();

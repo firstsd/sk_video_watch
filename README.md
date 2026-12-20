@@ -83,8 +83,12 @@ channel. It uses the same video player, buffer settings and health display as ot
 streams. The channel can start even if fixture providers are unavailable. Broadcast ads
 may play. If the feed is unavailable, **Visit provider website** opens the CBS player.
 
-StreamFree and PPV.st list soccer and NBA games. PPV.st replaces the closed Streamed feed.
+StreamFree, PPV.st and DaddyLive list soccer and NBA games. PPV.st replaces the closed Streamed feed.
 Its **Watch on PPV.st** links open the match on the provider's site in a new tab.
+Select **DaddyLive (experimental)** in the provider filter to find its scheduled matches and advertised
+channel choices. Each channel uses the normal discovery and relay process. In-app playback is experimental. A listed channel
+may still fail to provide a compatible video feed. **Open channel on DaddyLive** opens
+the selected channel page if you choose to visit it.
 For in-app streams, select **Watch** on a match card to reveal the player and select a source.
 Source lookup has a 20-second request limit with a live countdown, followed by video loading.
 Choose **Theater mode** under the video to fill the browser width while keeping the browser
@@ -97,6 +101,13 @@ Reload obtains a fresh media URL; Next source tries a different provider source.
 selected source remain visible in the Watch Room. Stop ends playback in the viewing browser.
 With hls.js, the default playback target is 2 minutes 30 seconds behind the provider, with
 a catch-up threshold of 3 minutes. Short live playlists bring the target closer to live.
+The server prefetches complete live video segments from the playlists the player requests.
+Three parallel downloads, a temporary disk cache and a rolling history of consecutive cached
+segments help reduce the pauses caused by one slow delivery. The history can extend a simple
+live playlist as the provider's older segments expire. The browser keeps its existing delay
+and forward-buffer settings. Encrypted, byte-range, and low-latency playlists use the compatible
+relay behavior, and complex playlists retain their original timing and tags.
+
 The player aims for 18 seconds of consecutive playable video before starting. This is a
 quantity of video, so a fast connection may fill it in a few seconds. Press Play to skip
 the wait. The player gives up waiting about 15 seconds after video first becomes playable.
@@ -118,6 +129,9 @@ tuner integration. A future integration would need a home server with access to 
 Add or update the settings from [the commented playback example](deploy/playback.env.example)
 in the file for your deployment. Missing settings use the defaults shown in the example.
 Set `MATCHDAY_STARTUP_BUFFER_SECONDS=0` to start immediately as in earlier versions.
+The server prefetch depth defaults to 32 segments per requested live playlist, with a
+shared 256 MiB temporary disk limit. Set `MATCHDAY_SERVER_PREFETCH_SEGMENTS=0` to
+disable server prefetching if a provider or network performs better without it.
 
 | Deployment | Settings file |
 | --- | --- |
@@ -177,16 +191,17 @@ low-buffer alerts. These are playback indicators, not measurements of your ISP s
 | Reading | Meaning |
 | --- | --- |
 | Buffer ahead | Seconds of downloaded video available beyond the playhead |
-| Live window | How much video the current live playlist makes available to download |
+| Server video cache | Completed segments and MiB stored by the server for this session |
+| Live window | Video available in the current playlist, including eligible cached history |
 | Behind stream live edge | Estimated delay behind the provider's live playlist; not stadium-to-screen delay |
 | Last video segment download | Time to download an actual video fragment through the Python relay |
 | Stalls / time stalled | Playback interruptions and their duration, excluding initial startup, pause, and seeking |
 | Dropped / total frames | Frames the browser could not present compared with total video frames |
 | Video request errors | Media/playlist network request errors reported by hls.js, including retried errors |
 
-A 60-second live window with 6-second segments gives a starting target of about 54 seconds
-behind live, even with a 180-second forward buffer. Raising that setting cannot make older
-segments available. If recent chunks consistently take longer to download than to watch,
+A 60-second upstream live window with 6-second segments gives a starting target of about 54
+seconds behind live. Cached history may widen the available window as the session continues.
+If recent chunks consistently take longer to download than to watch,
 try a lower-quality source such as SD, or use **Next source**. A bigger reserve can cover
 brief slowdowns but eventually runs out if downloads stay slow. Dropped frames
 with a healthy buffer can point to decoding/rendering trouble on the device. These observations do
@@ -195,7 +210,10 @@ encoded in the upstream broadcast. Video request errors are not IP packet loss; 
 website response timings are presented as video health.
 
 Video chunks are forwarded as they arrive rather than downloaded in full before being sent to the
-viewer. hls.js uses progressive loading to consume that data during download. Playlists are still
+viewer when there is no finished cached copy. Cached chunks are served from local disk, so
+the chunk download time measures their delivery from Matchday. The **Server video cache**
+reading distinguishes the local cache from the browser's playback reserve. hls.js uses
+progressive loading for uncached delivery. Playlists are still
 fully validated and rewritten before being returned. Reverse proxies must allow streaming responses;
 the media endpoint sends `X-Accel-Buffering: no` for Nginx.
 
@@ -210,8 +228,9 @@ Use part of a currently listed match title. The check downloads three video segm
 first-byte time, total download time, and segment duration. Repeated downloads slower than their
 video duration indicate that the server's route to the provider cannot sustain this rendition.
 The provider's player can use a different CDN route or peer delivery on your home connection.
-The command does not print upstream URLs or signed tokens. A larger buffer target cannot exceed
-the amount of video in the provider's sliding playlist.
+The command does not print upstream URLs or signed tokens. A larger buffer target can help
+with intermittent delivery problems, and the server may keep older downloaded segments.
+Sustained upstream shortages eventually exhaust the available reserve.
 
 Native HLS playback (for browsers without Media Source support) does not expose the same fragment
 and live-edge measurements; unavailable values remain blank. The locally hosted hls.js library is

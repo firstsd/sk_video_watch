@@ -7,7 +7,9 @@ import json
 import math
 import re
 import time
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 from bs4 import BeautifulSoup
@@ -16,8 +18,9 @@ PROVIDERS = {
     "ppv": "https://ppv.st/",
     "streamfree": "https://streamfree.top/",
     "fsl": "https://freestreams-live1g.pk/football-streamz5/",
+    "daddylive": "https://dlstreams.pk/",
 }
-NAMES = {"ppv": "PPV.st", "streamfree": "StreamFree", "fsl": "FSL"}
+NAMES = {"ppv": "PPV.st", "streamfree": "StreamFree", "fsl": "FSL", "daddylive": "DaddyLive"}
 PPV_FEED = "https://api.ppv.st/api/streams"
 GOLAZO_PAGE = "https://www.cbssports.com/watch/cbs-sports-golazo-network"
 GOLAZO_NAME = "CBS Sports Golazo Network"
@@ -159,6 +162,105 @@ def parse_golazo(html):
     raise ValueError("CBS did not publish the Golazo live playlist")
 
 
+def parse_daddylive(html, now=None):
+    """Parse public football and NBA schedule cards, retaining their channel links."""
+    soup = BeautifulSoup(html, "html.parser")
+    days = soup.select(".schedule__day")
+    if not days:
+        raise ValueError("DaddyLive schedule missing")
+    zone = ZoneInfo("Europe/London")
+    today = (now or datetime.now(zone)).astimezone(zone).date()
+    matches = {}
+    for day in days:
+        heading = day.select_one(".schedule__dayTitle")
+        date_text = re.search(
+            r"(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]+)\s+(\d{4})",
+            heading.get_text(" ", strip=True) if heading else "",
+        )
+        if not date_text:
+            continue
+        try:
+            date = (
+                datetime.strptime(" ".join(date_text.groups()), "%d %b %Y")
+                .replace(tzinfo=zone)
+                .date()
+            )
+        except ValueError:
+            continue
+        if not today - timedelta(days=1) <= date <= today + timedelta(days=7):
+            continue
+        for category in day.select(".schedule__category"):
+            heading = category.select_one(".card__meta")
+            label = heading.get_text(" ", strip=True) if heading else ""
+            if "⚽" in label or "soccer" in label.lower():
+                sport = "football"
+            elif label.startswith("NBA Basketball"):
+                sport = "basketball"
+            else:
+                continue
+            previous = None
+            day_offset = 0
+            for row in category.select(".schedule__event"):
+                title_node = row.select_one(".schedule__eventTitle")
+                time_node = row.select_one(".schedule__time")
+                if not title_node or not time_node:
+                    continue
+                try:
+                    kickoff = (
+                        datetime.strptime(time_node.get_text(strip=True), "%H:%M")
+                        .replace(tzinfo=zone)
+                        .time()
+                    )
+                except ValueError:
+                    continue
+                # The schedule groups late-night events with the previous evening.
+                if previous and previous.hour >= 18 and kickoff.hour < 6:
+                    day_offset = 1
+                previous = kickoff
+                start = datetime.combine(date + timedelta(days=day_offset), kickoff, tzinfo=zone)
+                title = re.sub(
+                    r"[⚽🏀🏴\U0001F1E6-\U0001F1FF\U000E0020-\U000E007F\uFE0F]",
+                    "",
+                    title_node.get_text(" ", strip=True),
+                )
+                title = " ".join(title.split())
+                league, sep, name = title.partition(" : ")
+                if not sep:
+                    name, league = title, "NBA" if sport == "basketball" else "Football"
+                channels = []
+                for link in row.select(".schedule__channels a[href]"):
+                    url = public_https(urljoin(PROVIDERS["daddylive"], link["href"]))
+                    if not url:
+                        continue
+                    parts = urlsplit(url)
+                    if parts.hostname != "dlstreams.pk" or parts.path != "/watch.php":
+                        continue
+                    channel = re.fullmatch(r"id=([0-9]+)", parts.query)
+                    if not channel or not int(channel[1]):
+                        continue
+                    channels.append(
+                        {"url": url, "label": "DaddyLive · " + link.get_text(" ", strip=True)}
+                    )
+                if not channels or not name:
+                    continue
+                key = (sport, start.timestamp(), name.casefold())
+                if key in matches:
+                    known = {channel["url"] for channel in matches[key]["channels"]}
+                    matches[key]["channels"].extend(c for c in channels if c["url"] not in known)
+                    continue
+                matches[key] = event(
+                    "daddylive",
+                    str(key),
+                    name,
+                    start.timestamp(),
+                    league,
+                    sport=sport,
+                    channels=channels,
+                    page_url=channels[0]["url"],
+                )
+    return list(matches.values())
+
+
 def parse_fsl(html):
     soup = BeautifulSoup(html, "html5lib")
     table = soup.select_one("#myTable")
@@ -232,6 +334,8 @@ async def load_provider(client, provider):
         return parse_ppv(await fetch(client, PPV_FEED))
     if provider == "streamfree":
         return parse_streamfree(await fetch(client, "https://streamfree.top/api/v1/streams"))
+    if provider == "daddylive":
+        return parse_daddylive(await fetch(client, PROVIDERS[provider], as_json=False))
     return parse_fsl(await fetch(client, PROVIDERS["fsl"], as_json=False))
 
 
@@ -347,6 +451,11 @@ async def resolve(client, match):
     warnings = []
     if provider == "streamfree":
         streams, warnings = await resolve_streamfree(client, match)
+    elif provider == "daddylive":
+        streams = [
+            dict(channel, discovery_referer=PROVIDERS["daddylive"])
+            for channel in match.get("channels", [])[:64]
+        ]
     elif provider == "fsl":
         channels = match.get("channels", [])[:16]
         results = await asyncio.gather(

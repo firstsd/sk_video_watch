@@ -3,8 +3,8 @@
 import os
 
 
-def read_seconds(name, default, minimum=1):
-    message = f"{name} must be a whole number of seconds (at least {minimum})"
+def read_seconds(name, default, minimum=1, unit="seconds"):
+    message = f"{name} must be a whole number of {unit} (at least {minimum})"
     try:
         value = int(os.environ.get(name, str(default)))
     except ValueError as exc:

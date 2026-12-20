@@ -159,7 +159,7 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
             assert source["discovery_referer"] == (
                 f"https://streamfree.top/player/basketball/{key}"
             )
-            assert len(calls) == 4
+            assert len(calls) == 5
 
     run(scenario())
 
@@ -238,7 +238,7 @@ def test_catalog_partial_failure_and_cache():
             assert match["page_url"] == "https://ppv.st/live/pl/ars-che"
             assert first["providers"][1]["error"] == "Provider returned HTTP 503"
             assert (await catalog.streams(match["id"]))["streams"] == []
-            assert len(calls) == 3  # External matches do not fetch a player.
+            assert len(calls) == 4  # External matches do not fetch a player.
 
     run(scenario())
 
@@ -417,3 +417,49 @@ def test_streamfree_only_uses_announced_players_for_the_selected_match(monkeypat
     assert streamfree_page_sources(page, match)[1] == [{"url": "https://player.example/backup"}]
     assert streamfree_page_sources(page, dict(match, key="other")) == ([], [])
     assert streamfree_page_sources(page, dict(match, sport="basketball")) == ([], [])
+
+
+def test_daddylive_public_schedule_filters_nba_and_soccer_and_rolls_over_midnight():
+    from datetime import UTC, datetime
+
+    from app.providers import parse_daddylive
+
+    def card(time, title, channel):
+        return f"""<div class="schedule__event"><span class="schedule__time">{time}</span>
+        <span class="schedule__eventTitle">{title}</span><div class="schedule__channels">
+        <a href="/watch.php?id={channel}">Channel {channel}</a>
+        <a href="https://elsewhere.example/watch.php?id=9">Ad</a><a href="/watch.php?id=00">Chat</a>
+        </div></div>"""
+
+    def category(name, cards):
+        return (
+            f'<div class="schedule__category"><span class="card__meta">{name}</span>{cards}</div>'
+        )
+
+    html = (
+        '<div class="schedule__day"><span class="schedule__dayTitle">'
+        "Saturday 19th Dec 2026 - Schedule Time UK GMT</span>"
+        + category(
+            "All Soccer Events ⚽", card("15:00", "⚽ Premier League : Arsenal vs Chelsea", 12)
+        )
+        + category(
+            "NBA Basketball 🏀",
+            card("23:00", "NBA : Portland vs Charlotte", 34)
+            + card("02:00", "NBA : Lakers vs Nuggets", 56),
+        )
+        + category("NBA G League Basketball", card("23:00", "G League : Team A vs B", 78))
+        + "</div>"
+    )
+    rows = parse_daddylive(html, now=datetime(2026, 12, 20, tzinfo=UTC))
+    assert len(rows) == 3
+    arsenal, _first, late = rows
+    assert arsenal["title"] == "Arsenal vs Chelsea"
+    assert late["starts_at"] == datetime(2026, 12, 20, 2, tzinfo=UTC).timestamp()
+    assert len(late["channels"]) == 1
+
+    async def scenario():
+        async with httpx.AsyncClient() as client:
+            result = await resolve(client, late)
+        assert result["streams"][0]["url"] == "https://dlstreams.pk/watch.php?id=56"
+
+    run(scenario())

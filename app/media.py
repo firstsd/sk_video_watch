@@ -26,7 +26,9 @@ from fastapi.responses import Response, StreamingResponse
 from playwright.async_api import Error as BrowserError
 from playwright.async_api import async_playwright
 
+from app.playback import read_seconds
 from app.providers import GOLAZO_PAGE, fetch, parse_golazo, public_https
+from app.reserve import SegmentReserve, live_segments
 
 
 def browser_environment():
@@ -190,10 +192,10 @@ class Playback:
     expires: float = field(default_factory=lambda: time.monotonic() + 4 * 3600)
     resources: dict = field(default_factory=dict)
 
-    def grant(self, url):
+    def grant(self, url, identity=""):
         if not public_https(url):
             raise ValueError("Unsupported media URL")
-        key = hashlib.sha256(url.encode()).hexdigest()[:32]
+        key = hashlib.sha256((url + identity).encode()).hexdigest()[:32]
         if len(self.resources) >= 8192 and key not in self.resources:
             raise ValueError("Playback resource limit reached; reload the source")
         self.resources[key] = url
@@ -205,15 +207,24 @@ class Playback:
         if "#EXT-X-DEFINE" in text or "SAMPLE-AES" in text:
             raise ValueError("This playlist format is not supported")
         lines = []
+        sequence = re.search(r"^#EXT-X-MEDIA-SEQUENCE:(\d+)\s*$", text, re.MULTILINE)
+        number = int(sequence[1]) if sequence and live_segments(text) else None
+        segment = False
         for line in text.splitlines():
             if line.startswith("#"):
+                if line.startswith("#EXTINF:"):
+                    segment = True
                 line = re.sub(
                     r'URI="([^"\r\n]+)"',
                     lambda match: f'URI="{self.grant(urljoin(base, match[1]))}"',
                     line,
                 )
             elif line.strip():
-                line = self.grant(urljoin(base, line.strip()))
+                identity = f"\n{base}\n{number}" if segment and number is not None else ""
+                line = self.grant(urljoin(base, line.strip()), identity)
+                if segment and number is not None:
+                    number += 1
+                segment = False
             lines.append(line)
         return "\n".join(lines) + "\n"
 
@@ -226,8 +237,13 @@ class MediaService:
         self.browser = None
         self.browser_clients = {}
         self.client = httpx.AsyncClient(timeout=15, follow_redirects=False, trust_env=False)
+        self.reserve = SegmentReserve(
+            read_seconds("MATCHDAY_SERVER_PREFETCH_SEGMENTS", 32, minimum=0, unit="segments"),
+            read_seconds("MATCHDAY_SERVER_CACHE_MB", 256, unit="MiB") * 1024 * 1024,
+        )
 
     async def close(self):
+        await self.reserve.close()
         if self.browser:
             with suppress(Exception):
                 await self.browser.close()
@@ -409,22 +425,48 @@ class MediaService:
             raise HTTPException(
                 422, "The provider's video could not be played independently. Try another source."
             ) from exc
-        self.playbacks = {
-            key: item for key, item in self.playbacks.items() if item.expires > time.monotonic()
-        }
+        for key, item in list(self.playbacks.items()):
+            if item.expires <= time.monotonic():
+                self.stop(key)
         if len(self.playbacks) >= 8:
-            del self.playbacks[next(iter(self.playbacks))]
+            self.stop(next(iter(self.playbacks)))
         self.playbacks[playback.id] = playback
         return {"url": playback.grant(final_url), "session": playback.id, "label": source["label"]}
+
+    def stop(self, session):
+        self.playbacks.pop(session, None)
+        self.reserve.stop(session)
+
+    async def prefetch_segment(self, playback, key):
+        url = playback.resources[key]
+        if playback.browser_http:
+            body, _, status, headers = await read_browser_public(
+                url, playback.headers, sessions=self.browser_clients
+            )
+        else:
+            body, _, status, headers = await read_public(self.client, url, playback.headers)
+        if (
+            status != 200
+            or "text/html" in headers.get("content-type", "").lower()
+            or body.lstrip().lower().startswith((b"<html", b"<!doctype", b"#extm3u"))
+        ):
+            raise ValueError("Not a complete video segment")
+        return body
 
     async def resource(self, session, key, byte_range=None):
         playback = self.playbacks.get(session)
         if not playback or playback.expires <= time.monotonic():
-            self.playbacks.pop(session, None)
+            self.stop(session)
             raise HTTPException(410, "Playback expired. Reload the source.")
         url = playback.resources.get(key)
         if not url:
             raise HTTPException(404, "Unknown media resource")
+        if byte_range is None:
+            cached = await self.reserve.get(session, key)
+            if self.playbacks.get(session) is not playback:
+                raise HTTPException(410, "Playback stopped. Reload the source.")
+            if cached is not None:
+                return Response(cached, media_type="application/octet-stream")
         upstream = (
             open_browser_public(url, playback.headers, byte_range, self.browser_clients)
             if playback.browser_http
@@ -445,8 +487,14 @@ class MediaService:
             leading = bytes(prefix).lstrip(b"\xef\xbb\xbf \t\r\n")
             if leading.startswith(b"#EXTM3U"):
                 body = bytes(prefix) + b"".join([chunk async for chunk in chunks])
+                playlist = playback.playlist(body.decode("utf-8-sig"), final_url)
+                if self.playbacks.get(session) is playback:
+                    self.reserve.schedule(
+                        session, playlist, lambda key: self.prefetch_segment(playback, key)
+                    )
+                    playlist = self.reserve.extend(session, key, playlist)
                 return Response(
-                    playback.playlist(body.decode("utf-8-sig"), final_url),
+                    playlist,
                     media_type="application/vnd.apple.mpegurl",
                     headers={"Cache-Control": "no-store"},
                 )
@@ -465,9 +513,20 @@ class MediaService:
             extra.update({"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
             async def body_stream():
+                capture = (
+                    bytearray()
+                    if byte_range is None and self.reserve.wanted(session, key) and status == 200
+                    else None
+                )
+                if capture is not None:
+                    capture.extend(prefix)
                 yield bytes(prefix)
                 async for chunk in chunks:
+                    if capture is not None:
+                        capture.extend(chunk)
                     yield chunk
+                if capture is not None and self.playbacks.get(session) is playback:
+                    self.reserve.save((session, key), capture)
 
             response = RelayResponse(
                 body_stream(),
