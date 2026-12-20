@@ -353,3 +353,67 @@ def test_streamfree_uses_own_mirror_and_autoplay_for_discovery():
         assert data["warnings"] == []
 
     run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("api", "message"),
+    [
+        ([], "0 direct sources"),
+        ([{"url": "https://example.org/offline", "live": False}], "none are live"),
+        (None, "HTTP 503"),
+    ],
+)
+def test_streamfree_checks_match_page_when_direct_api_cannot_supply_video(api, message):
+    page = """<script>
+    const STREAM_KEY = "lal-den";
+    const CATEGORY = "basketball";
+    const IFRAME_URL = "";
+    const INITIAL_SOURCES = [];
+    const BACKUP_SOURCES = [{"name":"NBA TV","quality":"HD","url":"https://player.example/hd"},{"name":"Away","quality":"SD","url":"https://player.example/sd?x=1&x=2"},{"url":"https://127.0.0.1/private"},{"url":"javascript:alert(1)"},{"url":"https://player.example/hd"}];
+    </script>"""
+
+    def handle(request):
+        if request.url.path == "/api/v1/sources/lal-den":
+            if api is None:
+                return httpx.Response(503)
+            return httpx.Response(200, json={"sources": api})
+        assert request.url.path == "/player/basketball/lal-den"
+        return httpx.Response(200, text=page)
+
+    async def scenario():
+        (match,) = parse_streamfree(
+            {"streams": [{"stream_key": "lal-den", "category": "basketball", "name": "Lakers"}]}
+        )
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+            result = await resolve(client, match)
+        assert message in result["warnings"][0]
+        first, second = result["streams"]
+        assert first["label"] == "StreamFree · Backup 1 · NBA TV · HD"
+        assert second["label"] == "StreamFree · Backup 2 · Away · SD"
+        assert second["url"] == "https://player.example/sd?x=1&x=2"
+        assert first["id"] != second["id"]
+        assert all(
+            s["backup"] and s["discovery_referer"] == match["page_url"] and "discovery_url" not in s
+            for s in result["streams"]
+        )
+
+    run(scenario())
+
+
+def test_streamfree_only_uses_announced_players_for_the_selected_match(monkeypatch):
+    from app.providers import streamfree_page_sources
+
+    monkeypatch.setattr("app.providers.time.time", lambda: 1000)
+    page = """
+    const STREAM_KEY = "game";
+    const CATEGORY = "soccer";
+    const INITIAL_SOURCES = runSomething();
+    const IFRAME_URL = "https://player.example/main";
+    const BACKUP_SOURCES = [{"url":"https://player.example/backup"}];
+    """
+    match = {"key": "game", "sport": "football", "starts_at": 1121}
+    assert streamfree_page_sources(page, match) == (["https://player.example/main"], [])
+    match["starts_at"] = 1120
+    assert streamfree_page_sources(page, match)[1] == [{"url": "https://player.example/backup"}]
+    assert streamfree_page_sources(page, dict(match, key="other")) == ([], [])
+    assert streamfree_page_sources(page, dict(match, sport="basketball")) == ([], [])

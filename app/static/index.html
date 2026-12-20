@@ -51,7 +51,8 @@
         <p id="watch-source" class="watch-source" hidden></p>
         <p id="player-status" class="muted" role="status" aria-live="polite">Select a match to see its available players.</p>
         <label for="source-select">Player source</label>
-        <select id="source-select" disabled><option>No match selected</option></select>
+        <select id="source-select" aria-describedby="source-status" disabled><option>No match selected</option></select>
+        <p id="source-status" data-tone="bad" role="status" hidden></p>
         <div class="player-actions"><button id="reload-player" disabled>Reload player</button><button id="next-source" disabled>Next source →</button></div>
         <a id="original" class="text-link" target="_blank" rel="noopener noreferrer" hidden>Visit provider website (may show ads) ↗</a>
         <p class="fine-print">Video plays here without third-party page scripts. Ads already inside the broadcast may remain. Sources that cannot supply direct video will show an error.</p>

@@ -140,8 +140,14 @@ async function loadMatches() {
   }
 }
 
+function sourceStatus(message = '') {
+  $('source-status').textContent = message;
+  $('source-status').hidden = !message;
+}
+
 function clearPlayer(message) {
   playbackRequest++;
+  $('player-status').setAttribute('data-tone', 'neutral');
   directPlayer.stop();
   const placeholder = element('div', 'placeholder');
   placeholder.append(element('h2', '', message));
@@ -156,6 +162,7 @@ async function selectMatch(match) {
   selected = match;
   sources = [];
   sourceIndex = 0;
+  sourceStatus();
   clearPlayer('Finding available sources…');
   $('watch-title').textContent = match.title;
   $('watch-provider').textContent = `Provider · ${names[match.provider]}`;
@@ -163,6 +170,9 @@ async function selectMatch(match) {
   $('watch-source').textContent = '';
   $('player-status').textContent = `Checking ${names[match.provider]}…`;
   $('original').href = match.page_url;
+  $('original').textContent = match.provider === 'streamfree'
+    ? 'Open match on StreamFree (may show ads) ↗'
+    : 'Visit provider website (may show ads) ↗';
   $('original').hidden = false;
   $('source-select').replaceChildren(element('option', '', 'Checking sources…'));
   $('source-select').disabled = true;
@@ -174,6 +184,11 @@ async function selectMatch(match) {
     const data = await getJSON(`/api/matches/${encodeURIComponent(match.id)}/streams`);
     if (request !== selectionRequest) return;
     sources = data.streams;
+    const backups = sources.filter(source => source.backup).length;
+    const warning = data.warnings.join(' · ');
+    const backupInfo = backups ? `Match page lists ${backups} backup${backups === 1 ? '' : 's'}.` : '';
+    sourceStatus([warning, backupInfo].filter(Boolean).join(' ') ||
+      (!sources.length ? `${names[match.provider]} returned no sources.` : ''));
     sourceIndex = Math.max(0, sources.findIndex(source => source.url === previousSource));
     $('source-select').replaceChildren();
     sources.forEach((source, i) => {
@@ -185,19 +200,18 @@ async function selectMatch(match) {
     if (!sources.length) {
       clearPlayer('No source available yet.');
       $('source-select').append(element('option', '', 'No sources available'));
-      $('player-status').textContent = data.warnings.length ? data.warnings.join(' · ')
-        : 'Sources may appear closer to kickoff. Retry shortly or open the provider page.';
+      $('player-status').textContent = 'Retry shortly or open the provider page.';
       return;
     }
     $('source-select').disabled = false;
     $('next-source').disabled = sources.length < 2;
     playSource();
-    if (data.warnings.length) $('player-status').textContent += ` Some sources failed: ${data.warnings.join(' · ')}`;
   } catch (error) {
     if (request !== selectionRequest) return;
     clearPlayer('Sources could not be loaded.');
     $('source-select').replaceChildren(element('option', '', 'Sources unavailable'));
-    $('player-status').textContent = error.message;
+    sourceStatus(`Source lookup failed. ${error.message}`);
+    $('player-status').textContent = 'Reload the player to check again.';
     $('reload-player').disabled = false;
   }
 }
@@ -228,7 +242,8 @@ async function playSource() {
     const updateCountdown = () => {
       if (request !== playbackRequest) return;
       const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-      $('player-status').textContent = `Finding direct video · ${seconds} second${seconds === 1 ? '' : 's'} left…`;
+      const action = source.backup ? 'Checking backup for direct video' : 'Finding direct video';
+      $('player-status').textContent = `${action} · ${seconds} second${seconds === 1 ? '' : 's'} left…`;
     };
     updateCountdown();
     countdown = setInterval(updateCountdown, 250);
@@ -245,6 +260,7 @@ async function playSource() {
       ? 'Video did not become available within 20 seconds. Try another source.'
       : error.message || 'Direct playback unavailable for this source.';
     clearPlayer(message);
+    $('player-status').setAttribute('data-tone', 'bad');
     $('player-status').textContent = message;
   } finally {
     clearInterval(countdown);

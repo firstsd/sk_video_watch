@@ -275,6 +275,22 @@ class MediaService:
             tasks = set()
             checked_hosts = set()
 
+            def backup_failure(url, status=None):
+                if (
+                    not source.get("backup")
+                    or found.done()
+                    or not urlsplit(url).path.endswith(".m3u8")
+                ):
+                    return
+                detail = f" (HTTP {status})" if status else ""
+                found.set_exception(
+                    HTTPException(
+                        422,
+                        f"StreamFree lists this backup, but its video playlist failed to load{detail}. "
+                        "Try another source or open the match on StreamFree.",
+                    )
+                )
+
             async def restrict(route):
                 try:
                     url = route.request.url
@@ -300,6 +316,8 @@ class MediaService:
                         pass
 
             async def observe(response):
+                if response.status >= 400:
+                    backup_failure(response.url, response.status)
                 if found.done() or response.status != 200:
                     return
                 mime = response.headers.get("content-type", "").lower()
@@ -329,6 +347,8 @@ class MediaService:
                 await context.add_init_script("window.open = () => null;")
                 page = await context.new_page()
                 page.on("response", on_response)
+                if source.get("backup"):
+                    page.on("requestfailed", lambda request: backup_failure(request.url))
                 # Any unexpected popup stays away from the viewer and is closed immediately.
                 context.on(
                     "page",

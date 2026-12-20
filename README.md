@@ -140,7 +140,15 @@ unsupported source displays an error; it never falls back to an embedded ad play
 labeled provider-website link opens that external site only if you choose it. Ads already encoded
 inside the broadcast can remain; this app does not identify or remove those video segments.
 
-StreamFree provides a source API. FSL's match listing and channel pages are parsed as
+If StreamFree's API returns no live direct sources or the lookup fails, Matchday checks
+the selected match page for separately listed players. Backups appear from two minutes
+before kickoff. A red message below **Player source** explains the API result and
+shows how many backups were found. A backup can appear on the site even if its video
+playlist is unavailable to Matchday. Try **Next source** or **Reload player** after
+the 30-second cache expires. **Open match on StreamFree** opens the external site
+only when clicked and may show ads.
+
+FSL's match listing and channel pages are parsed as
 HTML. An isolated browser on the Python host observes normal media requests behind these sources.
 Discovery has a timeout, blocks downloads and window.open, and closes its browsing context when
 finished. It does not reuse your Chrome profile or browser login. Some providers require browser

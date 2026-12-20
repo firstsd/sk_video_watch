@@ -6,6 +6,7 @@ import ipaddress
 import json
 import math
 import re
+import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -234,6 +235,105 @@ async def load_provider(client, provider):
     return parse_fsl(await fetch(client, PROVIDERS["fsl"], as_json=False))
 
 
+def streamfree_page_sources(html, match):
+    """Read JSON literals only. Never run player-page scripts or guess embed URLs."""
+    values = {}
+    for name, raw in re.findall(
+        r"^\s*const\s+(STREAM_KEY|CATEGORY|INITIAL_SOURCES|IFRAME_URL|BACKUP_SOURCES)"
+        r"\s*=\s*([^\r\n]+?);\s*$",
+        html,
+        re.MULTILINE,
+    ):
+        try:
+            values[name] = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+    category = "soccer" if match["sport"] == "football" else "basketball"
+    if values.get("STREAM_KEY") != match["key"] or values.get("CATEGORY") != category:
+        return [], []
+    direct = values.get("INITIAL_SOURCES")
+    direct = direct if isinstance(direct, list) else []
+    if public_https(values.get("IFRAME_URL")):
+        direct = [values["IFRAME_URL"]]
+    backups = values.get("BACKUP_SOURCES")
+    # StreamFree only displays backups starting two minutes before kickoff.
+    if not isinstance(backups, list) or (match["starts_at"] or 0) > time.time() + 120:
+        backups = []
+    return direct, backups
+
+
+def streamfree_sources(entries, match, *, backup=False):
+    streams = []
+    for i, entry in enumerate(entries, 1):
+        # Older feeds used URL strings without quality or live flags.
+        source = entry if isinstance(entry, dict) else {"url": entry}
+        url = public_https(source.get("url"))
+        if not url or source.get("live") is False:
+            continue
+        label = f"StreamFree · Source {i}"
+        if backup:
+            name = source.get("name")
+            label = f"StreamFree · Backup {i}"
+            if isinstance(name, str) and name.strip():
+                label += f" · {name.strip()}"
+        quality = source.get("quality")
+        if isinstance(quality, str) and quality.strip():
+            label += f" · {quality.strip()}"
+        stream = {"url": url, "label": label}
+        parts = urlsplit(url)
+        if backup:
+            # The provider loads each third-party player unchanged.
+            stream.update(backup=True, discovery_referer=match["page_url"])
+        elif parts.hostname in ("strmfree.st", "streamfree.top") and parts.path.startswith(
+            "/embed/"
+        ):
+            page = urlsplit(match["page_url"])
+            query = [
+                item
+                for item in parse_qsl(parts.query, keep_blank_values=True)
+                if item[0] != "autostart"
+            ]
+            query.append(("autostart", "1"))
+            stream["discovery_url"] = urlunsplit(
+                (page.scheme, page.netloc, parts.path, urlencode(query), "")
+            )
+            stream["discovery_referer"] = match["page_url"]
+        streams.append(stream)
+    return streams
+
+
+async def resolve_streamfree(client, match):
+    key = quote(match["key"], safe="")
+    warnings = []
+    try:
+        data = await fetch(client, f"https://streamfree.top/api/v1/sources/{key}")
+        if isinstance(data, dict) and isinstance(data.get("sources"), list):
+            streams = streamfree_sources(data["sources"], match)
+            if streams:
+                return streams, warnings
+            if not data["sources"]:
+                warnings.append("StreamFree API returned 0 direct sources.")
+            elif all(isinstance(s, dict) and s.get("live") is False for s in data["sources"]):
+                warnings.append("StreamFree API lists direct sources, but none are live.")
+            else:
+                warnings.append("StreamFree API returned no usable direct sources.")
+        else:
+            warnings.append("StreamFree API returned an unexpected response.")
+    except (httpx.HTTPError, ValueError) as exc:
+        warnings.append(f"StreamFree API lookup failed. {failure(exc)}.")
+
+    # The lightweight API omits the backup players listed on the match page.
+    try:
+        html = await fetch(client, match["page_url"], as_json=False)
+        direct, backups = streamfree_page_sources(html, match)
+    except (httpx.HTTPError, ValueError) as exc:
+        warnings.append(f"StreamFree match page: {failure(exc)}")
+        return [], warnings
+    streams = streamfree_sources(direct, match)
+    streams.extend(streamfree_sources(backups, match, backup=True))
+    return streams, warnings
+
+
 async def resolve(client, match):
     """Resolve only source references obtained from the known providers."""
     provider = match["provider"]
@@ -243,66 +343,27 @@ async def resolve(client, match):
             "warnings": [f"Open the match on {NAMES[provider]} to watch."],
             "page_url": match["page_url"],
         }
-    tasks = []
-    labels = []
-    if provider == "streamfree":
-        key = quote(match["key"], safe="")
-        tasks.append(fetch(client, f"https://streamfree.top/api/v1/sources/{key}"))
-        labels.append("StreamFree")
-    elif provider == "fsl":
-        for channel in match.get("channels", [])[:16]:
-            tasks.append(fetch(client, channel["url"], as_json=False))
-            labels.append(channel)
-    results = await asyncio.gather(*tasks, return_exceptions=True)
     streams = []
     warnings = []
-    for label, data in zip(labels, results):
-        if isinstance(data, Exception):
-            warnings.append(
-                f"{label['label'] if isinstance(label, dict) else label}: {failure(data)}"
-            )
-            continue
-        if (
-            provider == "streamfree"
-            and isinstance(data, dict)
-            and isinstance(data.get("sources"), list)
-        ):
-            for i, source in enumerate(data["sources"], 1):
-                # StreamFree now includes quality metadata; older responses used URL strings.
-                url = public_https(source.get("url") if isinstance(source, dict) else source)
-                if url:
-                    label = f"StreamFree · Source {i}"
-                    quality = source.get("quality") if isinstance(source, dict) else None
-                    if isinstance(quality, str) and quality.strip():
-                        label += f" · {quality.strip()}"
-                    stream = {"url": url, "label": label}
-                    parts = urlsplit(url)
-                    page = urlsplit(match["page_url"])
-                    # StreamFree's own page uses same-mirror embeds with autoplay.
-                    # The API can still advertise embeds on a different mirror.
-                    if parts.hostname in (
-                        "strmfree.st",
-                        "streamfree.top",
-                    ) and parts.path.startswith("/embed/"):
-                        query = [
-                            item
-                            for item in parse_qsl(parts.query, keep_blank_values=True)
-                            if item[0] != "autostart"
-                        ]
-                        query.append(("autostart", "1"))
-                        stream["discovery_url"] = urlunsplit(
-                            (page.scheme, page.netloc, parts.path, urlencode(query), "")
-                        )
-                        stream["discovery_referer"] = match["page_url"]
-                    streams.append(stream)
-        elif provider == "fsl" and isinstance(data, str):
+    if provider == "streamfree":
+        streams, warnings = await resolve_streamfree(client, match)
+    elif provider == "fsl":
+        channels = match.get("channels", [])[:16]
+        results = await asyncio.gather(
+            *(fetch(client, channel["url"], as_json=False) for channel in channels),
+            return_exceptions=True,
+        )
+        for label, data in zip(channels, results):
+            if isinstance(data, Exception):
+                warnings.append(f"{label['label']}: {failure(data)}")
+                continue
             for stream in parse_frames(data, label["url"], label["label"]):
                 stream["discovery_url"] = label["url"]
                 streams.append(stream)
-        else:
-            warnings.append(f"{label}: Unexpected source response")
     # The same iframe can be returned by several channels.
-    unique = {stream["url"]: stream for stream in streams}
+    unique = {}
+    for stream in streams:
+        unique.setdefault(stream["url"], stream)
     for stream in unique.values():
         stream["id"] = hashlib.sha256(stream["url"].encode()).hexdigest()[:24]
     return {"streams": list(unique.values()), "warnings": warnings, "page_url": match["page_url"]}

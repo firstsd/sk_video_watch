@@ -6,6 +6,8 @@
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
 @media(max-width:1050px){.watch>.player-column{display:contents}.watch .screen{order:0}.watch .watch-info{order:1}.watch .connection{order:2}}
 
+#source-status { margin: 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere }
+#player-status[data-tone=bad] { color: #ff8585 }
 .stage, .view-controls { min-width: 0 }
 .screen { grid-template: minmax(0, 1fr) / minmax(0, 1fr) }
 .view-controls {
