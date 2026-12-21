@@ -5,8 +5,9 @@ import pytest
 
 from app.main import Catalog
 from app.providers import (
-    parse_frames,
-    parse_fsl,
+    AK47_FEEDS,
+    load_provider,
+    parse_ak47live,
     parse_ppv,
     parse_streamfree,
     public_https,
@@ -136,7 +137,10 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
                 200,
                 json={"sources": [{"url": embed, "quality": "FHD"}] if structured else [embed]},
             )
-        return httpx.Response(200, text='<table><tbody id="myTable"></tbody></table>')
+        if request.url.host == "dlstreams.pk":
+            return httpx.Response(200, text='<div class="schedule__day"></div>')
+        assert str(request.url) in AK47_FEEDS
+        return httpx.Response(200, text="#EXTM3U\n")
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
@@ -159,48 +163,9 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
             assert source["discovery_referer"] == (
                 f"https://streamfree.top/player/basketball/{key}"
             )
-            assert len(calls) == 5
+            assert len(calls) == 6
 
     run(scenario())
-
-
-def test_fsl_extracts_matches_and_only_known_channel_host():
-    rows = parse_fsl("""<table><tbody id="myTable"><tr id="match" data-timestamp="1788607800000">
-      <td class="leaguename">FA Cup</td><td class="event-title">Arsenal vs Chelsea</td>
-      <td class="buttoncontainer"><a href="/sports/">Sports</a>
-      <a href="http://127.0.0.1/admin">Local</a><a href="https://unrelated.example/">Ad</a></td>
-      </tr></tbody></table>""")
-    assert rows[0]["league"] == "FA Cup"
-    assert rows[0]["starts_at"] == 1788607800
-    assert rows[0]["channels"] == [
-        {"label": "Sports", "url": "https://freestreams-live1g.pk/sports/"}
-    ]
-
-
-def test_fsl_layout_change_is_an_error_not_an_empty_success():
-    with pytest.raises(ValueError):
-        parse_fsl("<html>Please enable JavaScript</html>")
-
-
-def test_fsl_repairs_misnested_div_in_real_listing_structure():
-    rows = parse_fsl("""<table><tbody id="myTable"><tr id="one">
-      <td><div><span class="leaguename">Premier League</span></td></div>
-      <td class="event-title">Arsenal vs Chelsea</td>
-      <td class="buttoncontainer"><a href="/channel/">Channel</a></td>
-      </tr></tbody></table>""")
-    assert len(rows) == 1
-    assert rows[0]["title"] == "Arsenal vs Chelsea"
-    assert len(rows[0]["channels"]) == 1
-
-
-def test_frames_excludes_outside_article_chat_and_unsafe_urls():
-    html = """<iframe src="https://ads.example/ad"></iframe><article>
-    <iframe src="//player.example/watch"></iframe>
-    <iframe src="https://group.chatango.com/"></iframe>
-    <iframe src="javascript:alert(1)"></iframe></article>"""
-    assert parse_frames(html, "https://freestreams-live1g.pk/channel/", "Channel") == [
-        {"label": "Channel", "url": "https://player.example/watch"}
-    ]
 
 
 def test_catalog_partial_failure_and_cache():
@@ -223,13 +188,22 @@ def test_catalog_partial_failure_and_cache():
             )
         if request.url.host == "streamfree.top":
             return httpx.Response(503)
-        return httpx.Response(200, text='<table><tbody id="myTable"></tbody></table>')
+        if request.url.host == "dlstreams.pk":
+            return httpx.Response(200, text='<div class="schedule__day"></div>')
+        assert str(request.url) in AK47_FEEDS
+        return httpx.Response(200, text="#EXTM3U\n")
 
     async def scenario():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             catalog = Catalog(client)
             first, second = await asyncio.gather(catalog.listing(), catalog.listing())
             assert first is second
+            assert [provider["id"] for provider in first["providers"]] == [
+                "ppv",
+                "streamfree",
+                "daddylive",
+                "ak47live",
+            ]
             assert len(first["matches"]) == 1
             (match,) = first["matches"]
             assert match["sport"] == "football"
@@ -238,29 +212,7 @@ def test_catalog_partial_failure_and_cache():
             assert match["page_url"] == "https://ppv.st/live/pl/ars-che"
             assert first["providers"][1]["error"] == "Provider returned HTTP 503"
             assert (await catalog.streams(match["id"]))["streams"] == []
-            assert len(calls) == 4  # External matches do not fetch a player.
-
-    run(scenario())
-
-
-def test_resolver_preserves_working_source_when_another_fails():
-    def handler(request):
-        if request.url.path == "/one":
-            return httpx.Response(503)
-        return httpx.Response(
-            200,
-            text='<article><iframe src="https://player.example/watch"></iframe></article>',
-        )
-
-    async def scenario():
-        (match,) = parse_fsl("""<table id="myTable"><tr><td class="event-title">A vs B</td>
-            <td class="buttoncontainer"><a href="/one">Source 1</a><a href="/two">Source 2</a>
-            </td></tr></table>""")
-        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
-            data = await resolve(client, match)
-        assert len(data["streams"]) == 1
-        assert data["streams"][0]["label"] == "Source 2"
-        assert data["warnings"] == ["Source 1: Provider returned HTTP 503"]
+            assert len(calls) == 5  # External matches do not fetch a player.
 
     run(scenario())
 
@@ -461,5 +413,95 @@ def test_daddylive_public_schedule_filters_nba_and_soccer_and_rolls_over_midnigh
         async with httpx.AsyncClient() as client:
             result = await resolve(client, late)
         assert result["streams"][0]["url"] == "https://dlstreams.pk/watch.php?id=56"
+
+    run(scenario())
+
+
+def test_daddylive_nba_heading_with_only_after_midnight_matches():
+    from datetime import UTC, datetime
+
+    from app.providers import parse_daddylive
+
+    html = """<div class="schedule__day">
+    <span class="schedule__dayTitle">Monday 21st Dec 2026 - Schedule Time UK GMT</span>
+    <div class="schedule__category"><span class="card__meta">NBA Basketball</span>
+      <div class="schedule__event"><span class="schedule__time">00:30</span>
+        <span class="schedule__eventTitle">NBA : Chicago Bulls vs Miami Heat</span>
+        <div class="schedule__channels"><a href="/watch.php?id=7">NBA League Pass</a></div>
+      </div>
+    </div>
+    <div class="schedule__category"><span class="card__meta">All Soccer Events ⚽</span>
+      <div class="schedule__event"><span class="schedule__time">05:55</span>
+        <span class="schedule__eventTitle">Football : Team A vs Team B</span>
+        <div class="schedule__channels"><a href="/watch.php?id=8">Sports</a></div>
+      </div>
+    </div>
+    </div>"""
+    nba, soccer = parse_daddylive(html, now=datetime(2026, 12, 21, tzinfo=UTC))
+    assert nba["starts_at"] == datetime(2026, 12, 22, 0, 30, tzinfo=UTC).timestamp()
+    assert soccer["starts_at"] == datetime(2026, 12, 21, 5, 55, tzinfo=UTC).timestamp()
+
+
+def test_ak47live_groups_public_hls_channels_and_filters_sports():
+    rows = parse_ak47live("""#EXTM3U
+#EXTINF:-1 group-title="NBA Basketball" tvg-name="Boston vs Detroit --- CH 1",Boston vs Detroit --- CH 1
+http://video.example/boston.m3u8
+#EXTINF:-1 group-title="NBA Basketball" tvg-name="Boston vs Detroit --- CH 2",Boston vs Detroit --- CH 2
+#EXTVLCOPT:http-referrer=https://example.com/
+https://video.example/boston2.m3u8
+#EXTINF:-1 group-title="NBA Basketball",Boston vs Detroit --- CH 3
+https://video.example/boston3.m3u8
+#EXTINF:-1 group-title="NBA Basketball",Boston vs Detroit --- CH 4
+https://localhost/private.m3u8
+#EXTINF:-1 group-title="Premier League",Arsenal vs Chelsea
+https://video.example/arsenal.m3u8
+#EXTINF:-1 group-title="NFL Football",Arizona vs Seattle
+https://video.example/nfl.m3u8
+#EXTINF:-1 group-title="NCAA Basketball",Missouri vs Illinois
+https://video.example/college.m3u8
+""")
+    nba, soccer = rows
+    assert nba["title"] == "Boston vs Detroit"
+    assert nba["sport"] == "basketball"
+    assert nba["starts_at"] is None
+    assert nba["live_listing"] is True
+    assert nba["channels"] == [
+        {"url": "https://video.example/boston2.m3u8", "label": "Ak47Live · CH 2"},
+        {"url": "https://video.example/boston3.m3u8", "label": "Ak47Live · CH 3"},
+    ]
+    assert soccer["title"] == "Arsenal vs Chelsea"
+    assert soccer["sport"] == "football"
+
+
+@pytest.mark.parametrize("second_valid", [True, False])
+def test_ak47live_merges_feeds_and_keeps_a_working_feed_on_failure(second_valid):
+    def handler(request):
+        if str(request.url) == AK47_FEEDS[0]:
+            return httpx.Response(
+                200,
+                text="""#EXTM3U
+#EXTINF:-1 group-title="NBA Basketball",Boston vs Detroit --- CH 1
+https://video.example/one.m3u8
+""",
+            )
+        if second_valid:
+            return httpx.Response(
+                200,
+                text="""#EXTM3U
+#EXTINF:-1 group-title="NBA Basketball",Boston vs Detroit --- CH 1
+https://video.example/one.m3u8
+#EXTINF:-1 group-title="NBA Basketball",Boston vs Detroit --- CH 2
+https://video.example/two.m3u8
+""",
+            )
+        return httpx.Response(503)
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            (match,) = await load_provider(client, "ak47live")
+            result = await resolve(client, match)
+        assert len(result["streams"]) == (2 if second_valid else 1)
+        assert all(source["direct_hls"] for source in result["streams"])
+        assert result["warnings"] == []
 
     run(scenario())

@@ -437,3 +437,143 @@ def test_full_browser_and_cleanup_timeout_release_discovery_lock(monkeypatch):
             await service.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_daddylive_verifies_a_segment_before_accepting_a_playlist(monkeypatch, available):
+    url = "https://video.example/master.m3u8"
+    requested = []
+
+    async def read(client, resource, headers):
+        requested.append(resource)
+        if resource.endswith("master.m3u8"):
+            return b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvideo.m3u8\n", resource, 200, {}
+        if resource.endswith("video.m3u8"):
+            return b"#EXTM3U\n#EXTINF:4,\nsegment.ts\n", resource, 200, {}
+        if not available:
+            req = httpx.Request("GET", resource)
+            raise httpx.HTTPStatusError("Denied", request=req, response=httpx.Response(403))
+        return b"\x47video", resource, 200, {"content-type": "video/MP2T"}
+
+    async def scenario():
+        service = MediaService()
+        monkeypatch.setattr("app.media.read_public", read)
+        try:
+            if available:
+                await service.verify_live_video(url, {})
+            else:
+                with pytest.raises(httpx.HTTPStatusError) as exc:
+                    await service.verify_live_video(url, {})
+                assert exc.value.response.status_code == 403
+            assert requested == [
+                url,
+                "https://video.example/video.m3u8",
+                "https://video.example/segment.ts",
+            ]
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_ak47live_starts_direct_hls_without_browser_discovery(monkeypatch, available):
+    url = "https://video.example/main.m3u8"
+
+    async def read(client, resource, headers):
+        assert headers == {}
+        if resource == url:
+            return b"#EXTM3U\n#EXTINF:4,\nsegment.ts\n", resource, 200, {}
+        assert resource == "https://video.example/segment.ts"
+        if not available:
+            raise httpx.HTTPStatusError(
+                "Denied", request=httpx.Request("GET", resource), response=httpx.Response(403)
+            )
+        return b"\x47video", resource, 200, {"content-type": "video/MP2T"}
+
+    async def unexpected(*args):
+        pytest.fail("Direct HLS must not use browser discovery")
+
+    async def scenario():
+        service = MediaService()
+        monkeypatch.setattr("app.media.read_public", read)
+        monkeypatch.setattr(service, "discover", unexpected)
+        monkeypatch.setattr("app.media.read_browser_public", unexpected)
+        try:
+            source = {"url": url, "label": "Ak47Live · CH 2", "direct_hls": True}
+            if available:
+                result = await service.start(source)
+                assert result["label"] == source["label"]
+                assert result["url"].startswith("/api/media/")
+                assert not service.playbacks[result["session"]].browser_http
+            else:
+                with pytest.raises(HTTPException) as exc:
+                    await service.start(source)
+                assert exc.value.status_code == 422
+                assert "HTTP 403" in exc.value.detail
+                assert not service.playbacks
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())
+
+
+def test_daddylive_alternate_buttons_are_limited_to_the_selected_channel(monkeypatch):
+    async def scenario():
+        service = MediaService()
+        clicks = []
+        found = asyncio.get_running_loop().create_future()
+        original_wait = asyncio.wait_for
+
+        class Button:
+            def __init__(self, target):
+                self.target = target
+
+            async def get_attribute(self, name):
+                assert name == "data-url"
+                return self.target
+
+            async def is_visible(self):
+                return True
+
+        class Buttons:
+            first = None
+
+            def __init__(self):
+                self.first = self
+
+            async def wait_for(self, **kwargs):
+                pass
+
+            async def all(self):
+                return [
+                    Button("https://dlstreams.pk/stream/stream-10.php"),
+                    Button("https://other.example/hub/stream-10.php"),
+                    Button("https://dlstreams.pk/hub/stream-11.php"),
+                    Button("https://dlstreams.pk/plus/stream-10.php"),
+                ]
+
+        class Page:
+            url = "https://dlstreams.pk/watch.php?id=10"
+
+            def locator(self, selector):
+                assert selector == "button[data-url]"
+                return Buttons()
+
+            async def goto(self, target, **kwargs):
+                clicks.append(target)
+                assert kwargs["referer"] == self.url
+                found.set_result(("https://video.example/live.m3u8", {}))
+
+        async def quick_wait(awaitable, timeout):
+            return await original_wait(awaitable, min(timeout, 0.01))
+
+        monkeypatch.setattr(asyncio, "wait_for", quick_wait)
+        try:
+            await service.try_daddylive_players(Page(), found)
+            assert clicks == ["https://dlstreams.pk/plus/stream-10.php"]
+            assert found.done()
+        finally:
+            await service.close()
+
+    asyncio.run(scenario())

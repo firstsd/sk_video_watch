@@ -17,10 +17,16 @@ from bs4 import BeautifulSoup
 PROVIDERS = {
     "ppv": "https://ppv.st/",
     "streamfree": "https://streamfree.top/",
-    "fsl": "https://freestreams-live1g.pk/football-streamz5/",
     "daddylive": "https://dlstreams.pk/",
+    "ak47live": "https://fawasp.pages.dev/playlist.txt",
 }
-NAMES = {"ppv": "PPV.st", "streamfree": "StreamFree", "fsl": "FSL", "daddylive": "DaddyLive"}
+NAMES = {
+    "ppv": "PPV.st",
+    "streamfree": "StreamFree",
+    "daddylive": "DaddyLive",
+    "ak47live": "Ak47Live",
+}
+AK47_FEEDS = (PROVIDERS["ak47live"], "https://axsp.pages.dev/playlist.txt")
 PPV_FEED = "https://api.ppv.st/api/streams"
 GOLAZO_PAGE = "https://www.cbssports.com/watch/cbs-sports-golazo-network"
 GOLAZO_NAME = "CBS Sports Golazo Network"
@@ -213,8 +219,9 @@ def parse_daddylive(html, now=None):
                     )
                 except ValueError:
                     continue
-                # The schedule groups late-night events with the previous evening.
-                if previous and previous.hour >= 18 and kickoff.hour < 6:
+                # NBA headings describe the US evening, even when every game
+                # begins after midnight UK time. Soccer can begin in the morning.
+                if kickoff.hour < 6 and (sport == "basketball" or previous and previous.hour >= 18):
                     day_offset = 1
                 previous = kickoff
                 start = datetime.combine(date + timedelta(days=day_offset), kickoff, tzinfo=zone)
@@ -261,50 +268,60 @@ def parse_daddylive(html, now=None):
     return list(matches.values())
 
 
-def parse_fsl(html):
-    soup = BeautifulSoup(html, "html5lib")
-    table = soup.select_one("#myTable")
-    if table is None:
-        raise ValueError(
-            "Football table missing; the site may have changed or blocked this request"
-        )
-    result = []
-    for row in table.select("tr"):
-        title = row.select_one(".event-title")
-        if not title:
-            continue
-        channels = []
-        for link in row.select(".buttoncontainer a[href]"):
-            url = public_https(urljoin(PROVIDERS["fsl"], link["href"]))
-            if url and urlsplit(url).hostname == "freestreams-live1g.pk":
-                channels.append({"label": link.get_text(" ", strip=True), "url": url})
-        name = title.get_text(" ", strip=True)
-        league = row.select_one(".leaguename")
-        result.append(
-            event(
-                "fsl",
-                row.get("id") or name,
-                name,
-                timestamp(row.get("data-timestamp"), 1000),
-                league.get_text(" ", strip=True) if league else "Football",
-                channels=channels,
+def parse_ak47live(text):
+    """Parse the provider's public live M3U, grouping compatible channels by match."""
+    if not text.lstrip("\ufeff\r\n ").startswith("#EXTM3U"):
+        raise ValueError("Ak47Live did not return an M3U playlist")
+    matches = {}
+    metadata = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#EXTINF:"):
+            metadata = line
+        elif line and not line.startswith("#") and metadata:
+            group_match = re.search(r'group-title="([^"]+)"', metadata, re.IGNORECASE)
+            name_match = re.search(r'tvg-name="([^"]+)"', metadata, re.IGNORECASE)
+            group = group_match[1].strip() if group_match else ""
+            title = name_match[1].strip() if name_match else metadata.rsplit(",", 1)[-1].strip()
+            metadata = None
+            league = group.casefold()
+            if league in ("nba", "nba basketball"):
+                sport = "basketball"
+            elif re.search(
+                r"\bsoccer\b|premier league|champions league|europa league|conference league|"
+                r"fa cup|efl cup|la liga|serie a|bundesliga|ligue 1|a-league|"
+                r"eredivisie|\bmls\b|\bcopa\b|friendly match|world cup",
+                league,
+            ) or league in ("football", "football soccer"):
+                sport = "football"
+            else:
+                continue
+            url = public_https(line)
+            if not url or not urlsplit(url).path.lower().endswith(".m3u8"):
+                continue
+            suffix = re.search(r"\s*-{2,}\s*(CH\s*\d+)\s*$", title, re.IGNORECASE)
+            channel = suffix[1].upper() if suffix else ""
+            title = title[: suffix.start()].strip() if suffix else title
+            if not title:
+                continue
+            key = (sport, group.casefold(), title.casefold())
+            match = matches.setdefault(
+                key,
+                event(
+                    "ak47live",
+                    str(key),
+                    title,
+                    None,
+                    group,
+                    sport=sport,
+                    channels=[],
+                    live_listing=True,
+                ),
             )
-        )
-    return result
-
-
-def parse_frames(html, page_url, label):
-    soup = BeautifulSoup(html, "html.parser")
-    # Restrict extraction to the article, excluding sidebar/chat frames.
-    article = soup.select_one(".entry-content") or soup.select_one("article")
-    if article is None:
-        return []
-    result = []
-    for frame in article.select("iframe[src], iframe[data-src]"):
-        url = public_https(urljoin(page_url, frame.get("src") or frame.get("data-src", "")))
-        if url and "chatango.com" not in urlsplit(url).hostname:
-            result.append({"label": label, "url": url})
-    return result
+            if url not in {source["url"] for source in match["channels"]}:
+                label = channel or f"Source {len(match['channels']) + 1}"
+                match["channels"].append({"url": url, "label": f"Ak47Live · {label}"})
+    return list(matches.values())
 
 
 async def fetch(client, url, as_json=True):
@@ -336,7 +353,31 @@ async def load_provider(client, provider):
         return parse_streamfree(await fetch(client, "https://streamfree.top/api/v1/streams"))
     if provider == "daddylive":
         return parse_daddylive(await fetch(client, PROVIDERS[provider], as_json=False))
-    return parse_fsl(await fetch(client, PROVIDERS["fsl"], as_json=False))
+    if provider == "ak47live":
+        feeds = await asyncio.gather(
+            *(fetch(client, url, as_json=False) for url in AK47_FEEDS),
+            return_exceptions=True,
+        )
+        matches = {}
+        failures = []
+        for feed in feeds:
+            if isinstance(feed, Exception):
+                failures.append(feed)
+                continue
+            try:
+                rows = parse_ak47live(feed)
+            except ValueError as exc:
+                failures.append(exc)
+                continue
+            for row in rows:
+                match = matches.setdefault(row["id"], row)
+                if match is not row:
+                    urls = {channel["url"] for channel in match["channels"]}
+                    match["channels"].extend(c for c in row["channels"] if c["url"] not in urls)
+        if len(failures) == len(feeds):
+            raise failures[0]
+        return list(matches.values())
+    raise ValueError("Unknown provider")
 
 
 def streamfree_page_sources(html, match):
@@ -453,22 +494,11 @@ async def resolve(client, match):
         streams, warnings = await resolve_streamfree(client, match)
     elif provider == "daddylive":
         streams = [
-            dict(channel, discovery_referer=PROVIDERS["daddylive"])
+            dict(channel, discovery_referer=PROVIDERS["daddylive"], daddylive=True)
             for channel in match.get("channels", [])[:64]
         ]
-    elif provider == "fsl":
-        channels = match.get("channels", [])[:16]
-        results = await asyncio.gather(
-            *(fetch(client, channel["url"], as_json=False) for channel in channels),
-            return_exceptions=True,
-        )
-        for label, data in zip(channels, results):
-            if isinstance(data, Exception):
-                warnings.append(f"{label['label']}: {failure(data)}")
-                continue
-            for stream in parse_frames(data, label["url"], label["label"]):
-                stream["discovery_url"] = label["url"]
-                streams.append(stream)
+    elif provider == "ak47live":
+        streams = [dict(channel, direct_hls=True) for channel in match.get("channels", [])]
     # The same iframe can be returned by several channels.
     unique = {}
     for stream in streams:

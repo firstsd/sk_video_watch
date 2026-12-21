@@ -302,7 +302,7 @@ test('theater mode keeps the player and switching only offers in-app games in th
   vm.runInContext(`
     matches = [
       {id:'current', sport:'football', provider:'streamfree'},
-      {id:'another', sport:'football', provider:'fsl'},
+      {id:'another', sport:'football', provider:'ak47live'},
       {id:'elsewhere', sport:'football', provider:'ppv', external_watch:true},
       {id:'nba', sport:'basketball', provider:'streamfree'},
     ];

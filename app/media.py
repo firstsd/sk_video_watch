@@ -16,7 +16,7 @@ import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 from curl_cffi import CurlOpt
@@ -262,9 +262,89 @@ class MediaService:
             async with asyncio.timeout(17):
                 return await self._discover(source)
         except TimeoutError as exc:
+            if source.get("daddylive"):
+                raise HTTPException(
+                    422,
+                    "DaddyLive's public player checks reached the time limit. "
+                    "Try another channel or open the provider page.",
+                ) from exc
             raise HTTPException(
                 422, "Video discovery timed out. Try another source or reload."
             ) from exc
+
+    async def verify_live_video(self, url, headers, timeout=4):
+        """Check that a normal player request actually yields independently playable media."""
+        async with asyncio.timeout(timeout):
+            for _ in range(3):
+                body, final, _, _ = await read_public(self.client, url, headers)
+                text = body.decode("utf-8-sig")
+                if not text.lstrip().startswith("#EXTM3U"):
+                    raise ValueError("No HLS playlist")
+                if "#EXT-X-ENDLIST" in text or "#EXT-X-PLAYLIST-TYPE:VOD" in text:
+                    raise ValueError("The player returned a recording instead of a live playlist")
+                if "SAMPLE-AES" in text or "#EXT-X-BYTERANGE:" in text:
+                    raise ValueError("Unsupported playlist format for direct verification")
+                paths = [line for line in text.splitlines() if line and not line.startswith("#")]
+                if not paths:
+                    raise ValueError("Empty playlist")
+                if "#EXTINF:" in text:
+                    # Verify an advertised complete segment, not just the manifest.
+                    segment, _, status, response_headers = await read_public(
+                        self.client, urljoin(final, paths[-1]), headers
+                    )
+                    if (
+                        status != 200
+                        or not segment
+                        or "text/" in response_headers.get("content-type", "").lower()
+                        or segment.lstrip().startswith((b"<", b"{", b"#EXTM3U"))
+                    ):
+                        raise ValueError("No playable segment")
+                    return
+                url = urljoin(final, paths[0])
+        raise ValueError("No media playlist")
+
+    async def try_daddylive_players(self, page, found):
+        """Visit the public player pages advertised by the selected channel."""
+        page_url = urlsplit(page.url)
+        if page_url.hostname != "dlstreams.pk" or page_url.path != "/watch.php":
+            return
+        channel = parse_qs(page_url.query).get("id", [""])[0]
+        if not re.fullmatch(r"[0-9]+", channel):
+            return
+        buttons = page.locator("button[data-url]")
+        try:
+            await buttons.first.wait_for(state="attached", timeout=2500)
+            alternatives = []
+            for button in await buttons.all():
+                target = public_https(await button.get_attribute("data-url"))
+                if not target or urlsplit(target).hostname != "dlstreams.pk":
+                    continue
+                if not re.fullmatch(
+                    rf"/(?:stream|cast|watch|plus|casting|player|hub)/stream-{channel}\.php",
+                    urlsplit(target).path,
+                ):
+                    continue
+                if await button.is_visible() and target not in alternatives:
+                    alternatives.append(target)
+        except BrowserError:
+            return
+        # Allow the default embedded player to start first. Then open the
+        # other public player pages as advertised on the channel page.
+        for target in [None, *alternatives[1:]]:
+            if found.done():
+                return
+            if target:
+                try:
+                    await page.goto(
+                        target, referer=page_url.geturl(), wait_until="commit", timeout=1800
+                    )
+                except BrowserError:
+                    continue
+            try:
+                await asyncio.wait_for(asyncio.shield(found), timeout=2.2)
+                return
+            except TimeoutError:
+                continue
 
     async def _discover(self, source):
         if self.lock.locked():
@@ -290,6 +370,8 @@ class MediaService:
             found = asyncio.get_running_loop().create_future()
             tasks = set()
             checked_hosts = set()
+            daddy_checking = False
+            daddy_failure = None
 
             def backup_failure(url, status=None):
                 if (
@@ -332,6 +414,7 @@ class MediaService:
                         pass
 
             async def observe(response):
+                nonlocal daddy_checking, daddy_failure
                 if response.status >= 400:
                     backup_failure(response.url, response.status)
                 if found.done() or response.status != 200:
@@ -348,6 +431,21 @@ class MediaService:
                     headers = {
                         k: v for k, v in headers.items() if k in ("origin", "referer", "user-agent")
                     }
+                    if source.get("daddylive"):
+                        if daddy_checking or found.done():
+                            return
+                        daddy_checking = True
+                        try:
+                            await self.verify_live_video(response.url, headers)
+                        except httpx.HTTPStatusError as exc:
+                            daddy_failure = f"HTTP {exc.response.status_code}"
+                            return
+                        except (ValueError, OSError, httpx.HTTPError, TimeoutError):
+                            if daddy_failure is None:
+                                daddy_failure = "video could not be verified"
+                            return
+                        finally:
+                            daddy_checking = False
                     if not found.done():
                         found.set_result((response.url, headers))
                 except BrowserError:
@@ -381,6 +479,20 @@ class MediaService:
                 except BrowserError:
                     pass
                 try:
+                    if source.get("daddylive"):
+                        with suppress(TimeoutError):
+                            async with asyncio.timeout(12):
+                                await self.try_daddylive_players(page, found)
+                        if not found.done() and daddy_checking:
+                            with suppress(TimeoutError):
+                                await asyncio.wait_for(asyncio.shield(found), timeout=1)
+                        if not found.done():
+                            detail = f" ({daddy_failure})" if daddy_failure else ""
+                            raise HTTPException(
+                                422,
+                                f"DaddyLive's public players did not provide playable direct video{detail}. "
+                                "Try another channel or open the provider page.",
+                            )
                     return await asyncio.wait_for(found, timeout=18)
                 except TimeoutError as exc:
                     raise HTTPException(
@@ -406,6 +518,23 @@ class MediaService:
                     502, "CBS Sports Golazo is unavailable. Retry or visit CBS Sports."
                 ) from exc
             headers = {}
+        elif source.get("direct_hls"):
+            # Ak47Live advertises complete public HLS URLs in its plain M3U feed.
+            url, headers = source["url"], {}
+            try:
+                await self.verify_live_video(url, headers, timeout=10)
+            except httpx.HTTPStatusError as exc:
+                raise HTTPException(
+                    422,
+                    f"Ak47Live video is unavailable (HTTP {exc.response.status_code}). "
+                    "Try another source.",
+                ) from exc
+            except (ValueError, OSError, httpx.HTTPError, TimeoutError) as exc:
+                raise HTTPException(
+                    422,
+                    "Ak47Live did not provide independently playable live video. "
+                    "Try another source.",
+                ) from exc
         else:
             url, headers = await self.discover(source)
         try:
@@ -413,7 +542,7 @@ class MediaService:
             try:
                 body, final_url, _, _ = await read_public(self.client, url, headers)
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code != 403:
+                if source.get("direct_hls") or exc.response.status_code != 403:
                     raise
                 body, final_url, _, _ = await read_browser_public(
                     url, headers, sessions=self.browser_clients

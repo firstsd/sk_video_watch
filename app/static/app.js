@@ -1,5 +1,5 @@
 const $ = (id) => document.getElementById(id);
-const names = {ppv: 'PPV.st', streamfree: 'StreamFree', fsl: 'FSL', daddylive: 'DaddyLive', golazo: 'CBS Sports'};
+const names = {ppv: 'PPV.st', streamfree: 'StreamFree', daddylive: 'DaddyLive', ak47live: 'Ak47Live', golazo: 'CBS Sports'};
 const golazo = {
   id: 'golazo', provider: 'golazo', sport: 'football', title: 'CBS Sports Golazo Network',
   page_url: 'https://www.cbssports.com/watch/cbs-sports-golazo-network',
@@ -58,7 +58,7 @@ function renderMatches() {
     if (match.starts_at) {
       const date = new Date(match.starts_at * 1000);
       kickoff.append(element('strong', '', dateFormat.format(date)), document.createTextNode(timeFormat.format(date)));
-    } else kickoff.textContent = 'Time unavailable';
+    } else kickoff.textContent = match.live_listing ? 'Live listing · kickoff unavailable' : 'Time unavailable';
     const details = element('div');
     details.append(element('h3', 'match-title', match.title), element('span', 'competition', match.league));
     const watch = match.external_watch
@@ -203,6 +203,7 @@ async function selectMatch(match) {
   $('original').textContent = match.provider === 'streamfree'
     ? 'Open match on StreamFree (may show ads) ↗'
     : 'Visit provider website (may show ads) ↗';
+  if (match.provider === 'ak47live') $('original').textContent = 'Open Ak47Live public playlist ↗';
   $('original').hidden = false;
   $('source-select').replaceChildren(element('option', '', 'Checking sources…'));
   $('source-select').disabled = true;
@@ -276,7 +277,8 @@ async function playSource() {
     const updateCountdown = () => {
       if (request !== playbackRequest) return;
       const seconds = Math.max(0, Math.ceil((deadline - performance.now()) / 1000));
-      const action = source.backup ? 'Checking backup for direct video' : 'Finding direct video';
+      const action = source.daddylive ? 'Checking DaddyLive players'
+        : source.backup ? 'Checking backup for direct video' : 'Finding direct video';
       $('player-status').textContent = `${action} · ${seconds} second${seconds === 1 ? '' : 's'} left…`;
     };
     updateCountdown();

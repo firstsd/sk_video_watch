@@ -89,6 +89,17 @@ Select **DaddyLive (experimental)** in the provider filter to find its scheduled
 channel choices. Each channel uses the normal discovery and relay process. In-app playback is experimental. A listed channel
 may still fail to provide a compatible video feed. **Open channel on DaddyLive** opens
 the selected channel page if you choose to visit it.
+The discovery browser tries the selected channel's advertised public player pages within
+the existing playback deadline. It verifies an HLS media playlist and a complete video
+segment before accepting a feed. A provider's denied media request is reported as an error.
+The NBA schedule treats after-midnight UK times as part of the previous US evening.
+
+Select **Ak47Live** to browse football and NBA entries from its public M3U playlists.
+These are live listings without scheduled kickoff times. Matchday accepts compatible
+HTTPS HLS entries and checks the video before opening it in the existing player.
+Matches available only through unsupported streams will be absent. Ak47Live uses the
+same configurable buffering and server segment cache as other in-app sources.
+
 For in-app streams, select **Watch** on a match card to reveal the player and select a source.
 Source lookup has a 20-second request limit with a live countdown, followed by video loading.
 Choose **Theater mode** under the video to fill the browser width while keeping the browser
@@ -162,8 +173,8 @@ playlist is unavailable to Matchday. Try **Next source** or **Reload player** af
 the 30-second cache expires. **Open match on StreamFree** opens the external site
 only when clicked and may show ads.
 
-FSL's match listing and channel pages are parsed as
-HTML. An isolated browser on the Python host observes normal media requests behind these sources.
+An isolated browser on the Python host observes normal media requests for sources that
+require player-page discovery.
 Discovery has a timeout, blocks downloads and window.open, and closes its browsing context when
 finished. It does not reuse your Chrome profile or browser login. Some providers require browser
 sessions, cookies, DRM, or other formats that this implementation cannot independently play.
