@@ -102,9 +102,10 @@ same configurable buffering and server segment cache as other in-app sources.
 
 For in-app streams, select **Watch** on a match card to reveal the player and select a source.
 Source lookup has a 20-second request limit with a live countdown, followed by video loading.
-Choose **Theater mode** under the video to fill the browser width while keeping the browser
-controls visible. Click it again for the normal layout. The browser remembers this choice when
-local storage is available. Resizing keeps the current video and its buffer.
+Choose **Theater mode** under the video to fill the Watch Room width within the page,
+with the source controls and video health below. Click it again for the normal layout.
+The browser remembers this choice when local storage is available. Resizing keeps the
+current video and its buffer.
 **Switch match** lists other in-app games for the current sport from the loaded schedule,
 including games outside the team or search filter. Changing games starts a new stream.
 Use the video's own controls for play, volume and fullscreen.

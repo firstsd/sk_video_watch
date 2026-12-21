@@ -21,29 +21,12 @@
 .view-controls button { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap }
 #theater[aria-pressed=true] { background: var(--text); color: var(--bg) }
 .connection-heading { flex-wrap: wrap }
-main:has(.theater:not([hidden])) { padding-inline: 0; max-width: none }
-main:has(.theater:not([hidden])) .fixtures { max-width: 1536px; margin: auto; padding-inline: 36px }
 .theater > .player-column { display: contents }
-.theater .screen {
-  aspect-ratio: auto;
-  height: min(56.25vw, calc(100vh - 60px));
-  height: min(56.25vw, calc(100svh - 60px));
-  border-radius: 0;
-}
-.theater .view-controls { padding-inline: 16px; max-width: 1464px; margin: auto }
 .theater .stage { grid-column: 1 / -1 }
-@media (min-width: 1051px) {
-  .theater { grid-template-columns: 1fr minmax(0, 1080px) 350px 1fr; gap: 18px }
-  .theater .connection { grid-column: 2; margin-top: 0 }
-  .theater .watch-info { grid-column: 3; padding: 0 }
-}
-@media (max-width: 1050px) {
-  .theater .connection, .theater .watch-info { margin: 0 36px }
-}
+.theater .connection { margin-top: 0 }
+.theater .watch-info { padding: 0 }
 @media (max-width: 600px) {
   .view-controls button, .view-controls select { font-size: 12px; padding: 10px }
-  main:has(.theater:not([hidden])) .fixtures { padding-inline: 16px }
-  .theater .connection, .theater .watch-info { margin-inline: 16px }
 }
 
 .channel {
