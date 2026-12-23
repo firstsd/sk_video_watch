@@ -301,18 +301,28 @@ test('theater mode keeps the player and switching only offers in-app games in th
   assert.equal(button.attributes['aria-pressed'], 'false');
   vm.runInContext(`
     matches = [
-      {id:'current', sport:'football', provider:'streamfree'},
-      {id:'another', sport:'football', provider:'ak47live'},
-      {id:'elsewhere', sport:'football', provider:'ppv', external_watch:true},
+      {id:'current', sport:'football', provider:'streamfree', major_competition:true},
+      {id:'another', sport:'football', provider:'ak47live', major_competition:true},
+      {id:'elsewhere', sport:'football', provider:'ppv', major_competition:true, external_watch:true},
       {id:'nba', sport:'basketball', provider:'streamfree'},
+      {id:'nfl-current', sport:'nfl', provider:'ak47live', title:'Packers vs Bears'},
+      {id:'nfl-backup', sport:'nfl', provider:'daddylive', title:'Rams vs Seattle'},
+      {id:'nfl-primary', sport:'nfl', provider:'ak47live', title:'Rams vs Seahawks'},
+      {id:'nfl-other', sport:'nfl', provider:'streamfree', title:'Bills vs Broncos'},
+      {id:'nfl-external', sport:'nfl', provider:'ppv', title:'Rams vs Seahawks', external_watch:true},
+      {id:'minor-league', sport:'football', provider:'ak47live', title:'Team A vs Team B', major_competition:false},
+      {id:'arsenal-youth', sport:'football', provider:'streamfree', title:'Arsenal U21 vs Chelsea U21', major_competition:false},
     ];
+    sportView = 'football';
     selected = matches[0];
     updateMatchSwitcher();
   `, context);
   const options = () => nodes.get('switch-match').children.map(option => option.value);
-  assert.deepEqual(options(), ['', 'golazo', 'another']);
+  assert.deepEqual(options(), ['', 'another', 'golazo']);
   vm.runInContext('selected = golazo; updateMatchSwitcher();', context);
-  assert.deepEqual(options(), ['', 'current', 'another']);
+  assert.deepEqual(options(), ['', 'another', 'current']);
   vm.runInContext('selected = matches[3]; updateMatchSwitcher();', context);
   assert.deepEqual(options(), ['']);
+  vm.runInContext('selected = matches[4]; updateMatchSwitcher();', context);
+  assert.deepEqual(options(), ['', 'nfl-primary', 'nfl-backup', 'nfl-other']);
 });

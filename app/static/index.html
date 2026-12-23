@@ -63,9 +63,9 @@
     <section class="fixtures" aria-labelledby="fixtures-title">
       <div class="section-heading"><div><p class="eyebrow">ON THE SCHEDULE</p><h2 id="fixtures-title">Find your match</h2></div><button id="refresh">Refresh listings ↻</button></div>
       <div class="filters">
-        <div class="tabs" role="group" aria-label="Sport and team filter"><button id="arsenal" aria-pressed="true">Arsenal</button><button id="football" aria-pressed="false">All football</button><button id="nba" aria-pressed="false">NBA</button></div>
+        <div class="tabs" role="group" aria-label="Sport and team filter"><button id="arsenal" aria-pressed="true">Arsenal</button><button id="football" aria-pressed="false">All football</button><button id="nba" aria-pressed="false">NBA</button><button id="nfl" aria-pressed="false">NFL</button></div>
         
-        <select id="provider" aria-label="Provider"><option value="">All providers</option><option value="ppv">PPV.st (external)</option><option value="streamfree">StreamFree</option><option value="daddylive">DaddyLive (experimental)</option><option value="ak47live">Ak47Live</option></select>
+        <select id="provider" aria-label="Provider"><option value="">All providers</option><option value="ak47live">Ak47Live</option><option value="streamfree">StreamFree</option><option value="ppv">PPV.st (external)</option><option value="daddylive">DaddyLive (experimental)</option></select>
       </div>
       <aside id="golazo-channel" class="channel" aria-label="Free soccer channel">
         <div>
@@ -75,7 +75,7 @@
         <button id="watch-golazo" aria-label="Watch CBS Sports Golazo Network live">▶ Watch live</button>
       </aside>
       <div class="list-meta"><span id="result-count" role="status">Loading matches…</span><span>Kickoff times · Pacific</span></div>
-      <div id="matches" class="matches" aria-busy="true"></div>
+      <div id="matches" class="schedule-groups" aria-busy="true"></div>
       <div id="provider-status" class="provider-status" aria-live="polite"></div>
       <p class="fine-print" id="updated">Listings are cached for 60 seconds. Source availability is checked when you select a match.</p>
     </section>

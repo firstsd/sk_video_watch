@@ -37,10 +37,10 @@ def test_pages_and_unknown_match_are_handled_without_live_network(monkeypatch):
         listing = client.get("/api/matches").json()
         assert listing["matches"] == []
         assert [p["id"] for p in listing["providers"]] == [
-            "ppv",
-            "streamfree",
-            "daddylive",
             "ak47live",
+            "streamfree",
+            "ppv",
+            "daddylive",
         ]
         assert all(p["error"] is None for p in listing["providers"])
         assert client.get("/api/matches/not-a-real-match/streams").status_code == 404

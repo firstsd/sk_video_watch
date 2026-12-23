@@ -1,5 +1,7 @@
 const $ = (id) => document.getElementById(id);
-const names = {ppv: 'PPV.st', streamfree: 'StreamFree', daddylive: 'DaddyLive', ak47live: 'Ak47Live', golazo: 'CBS Sports'};
+const names = {ak47live: 'Ak47Live', streamfree: 'StreamFree', ppv: 'PPV.st', daddylive: 'DaddyLive', golazo: 'CBS Sports'};
+const providerOrder = ['ak47live', 'streamfree', 'ppv', 'daddylive'];
+const sportFilters = {arsenal: 'football', football: 'football', nba: 'basketball', nfl: 'nfl'};
 const golazo = {
   id: 'golazo', provider: 'golazo', sport: 'football', title: 'CBS Sports Golazo Network',
   page_url: 'https://www.cbssports.com/watch/cbs-sports-golazo-network',
@@ -30,20 +32,35 @@ async function getJSON(url) {
   return response.json();
 }
 
+function isSeahawks(match) {
+  return match.sport === 'nfl' && /\b(?:seahawks|seattle)\b/i.test(match.title);
+}
+
+function isArsenal(match) {
+  return /\barsenal\b/i.test(match.title);
+}
+
+function prioritizeMatches(items) {
+  return [...items].sort((a, b) => Number(isSeahawks(b)) - Number(isSeahawks(a)) ||
+    providerOrder.indexOf(a.provider) - providerOrder.indexOf(b.provider));
+}
+
 function renderMatches() {
   updateMatchSwitcher();
   const search = $('search').value.trim().toLowerCase();
   const provider = $('provider').value;
   const filtered = matches.filter(m =>
-    (sportView === 'arsenal' ? m.sport === 'football' && /\barsenal\b/i.test(m.title)
-      : sportView === 'nba' ? m.sport === 'basketball' : m.sport === 'football') &&
+    m.sport === sportFilters[sportView] &&
+    (sportView !== 'arsenal' || isArsenal(m)) &&
+    (sportView !== 'football' || m.major_competition) &&
     (!provider || m.provider === provider) && `${m.title} ${m.league}`.toLowerCase().includes(search));
   $('matches').replaceChildren();
   $('result-count').textContent = `${filtered.length} listing${filtered.length === 1 ? '' : 's'} · availability varies by source`;
   if (!filtered.length) {
+    const gameType = {nba: 'NBA games', nfl: 'NFL games', football: 'major European football matches'};
     const box = element('div', 'empty', sportView === 'arsenal'
       ? 'No Arsenal matches in the current provider listings. These feeds are not a complete season schedule.'
-      : `No ${sportView === 'nba' ? 'NBA games' : 'football matches'} found. Try another filter or check the provider status below.`);
+      : `No ${gameType[sportView]} found. Try another filter or check the provider status below.`);
     if (sportView === 'arsenal') {
       box.append(element('br'));
       const button = element('button', '', 'Browse all football');
@@ -51,16 +68,29 @@ function renderMatches() {
       box.append(button);
     }
     $('matches').append(box);
+    return;
   }
-  for (const match of filtered) {
-    const row = element('article', `match${selected?.id === match.id ? ' selected' : ''}`);
+  const ordered = prioritizeMatches(filtered);
+  renderMatchGroup('Seattle Seahawks', ordered.filter(isSeahawks), true);
+  for (const provider of providerOrder) {
+    renderMatchGroup(names[provider], ordered.filter(match => match.provider === provider && !isSeahawks(match)));
+  }
+}
+
+function renderMatchGroup(title, group, featured = false) {
+  if (!group.length) return;
+  const section = element('section', `provider-section${featured ? ' featured-section' : ''}`);
+  const heading = element('h3', 'provider-heading', title);
+  const grid = element('div', 'matches');
+  for (const match of group) {
+    const row = element('article', `match${featured ? ' featured' : ''}${selected?.id === match.id ? ' selected' : ''}`);
     const kickoff = element('div', 'kickoff');
     if (match.starts_at) {
       const date = new Date(match.starts_at * 1000);
       kickoff.append(element('strong', '', dateFormat.format(date)), document.createTextNode(timeFormat.format(date)));
     } else kickoff.textContent = match.live_listing ? 'Live listing · kickoff unavailable' : 'Time unavailable';
     const details = element('div');
-    details.append(element('h3', 'match-title', match.title), element('span', 'competition', match.league));
+    details.append(element('h4', 'match-title', match.title), element('span', 'competition', match.league));
     const watch = match.external_watch
       ? element('a', 'external-watch', `Watch on ${names[match.provider]} ↗`)
       : element('button', '', selected?.id === match.id ? 'Selected' : 'Watch →');
@@ -77,15 +107,18 @@ function renderMatches() {
     thumbnail.setAttribute('aria-hidden', 'true');
     thumbnail.append(element('span', 'art-league', match.league || 'FOOTBALL'), element('span', 'art-play', '▶'), element('span', 'art-provider', names[match.provider]));
     row.append(thumbnail, kickoff, details, element('span', 'provider-name', names[match.provider]), watch);
-    $('matches').append(row);
+    grid.append(row);
   }
+  section.append(heading, grid);
+  $('matches').append(section);
 }
 
 function updateMatchSwitcher() {
   const menu = $('switch-match');
-  const options = matches.filter(match => !match.external_watch &&
-    match.id !== selected?.id && match.sport === selected?.sport);
-  if (selected?.sport === 'football' && selected.id !== golazo.id) options.unshift(golazo);
+  const options = prioritizeMatches(matches.filter(match => !match.external_watch &&
+    match.id !== selected?.id && match.sport === selected?.sport &&
+    (match.sport !== 'football' || match.major_competition || (sportView === 'arsenal' && isArsenal(match)))));
+  if (selected?.sport === 'football' && selected.id !== golazo.id) options.push(golazo);
   const prompt = element('option', '', 'Switch match');
   prompt.value = '';
   menu.replaceChildren(prompt);
@@ -104,10 +137,10 @@ function theaterMode(enabled) {
 
 function setSport(view) {
   sportView = view;
-  $('golazo-channel').hidden = view === 'nba';
-  $('arsenal').setAttribute('aria-pressed', String(view === 'arsenal'));
-  $('football').setAttribute('aria-pressed', String(view === 'football'));
-  $('nba').setAttribute('aria-pressed', String(view === 'nba'));
+  $('golazo-channel').hidden = sportFilters[view] !== 'football';
+  for (const tab of Object.keys(sportFilters)) {
+    $(tab).setAttribute('aria-pressed', String(view === tab));
+  }
   renderMatches();
 }
 
@@ -313,6 +346,7 @@ async function playSource() {
 $('arsenal').addEventListener('click', () => setSport('arsenal'));
 $('football').addEventListener('click', () => setSport('football'));
 $('nba').addEventListener('click', () => setSport('nba'));
+$('nfl').addEventListener('click', () => setSport('nfl'));
 $('search').addEventListener('input', renderMatches);
 $('provider').addEventListener('change', renderMatches);
 $('watch-golazo').addEventListener('click', () => selectMatch(golazo));

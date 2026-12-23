@@ -7,6 +7,7 @@ import json
 import math
 import re
 import time
+import unicodedata
 from datetime import datetime, timedelta
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
@@ -15,21 +16,182 @@ import httpx
 from bs4 import BeautifulSoup
 
 PROVIDERS = {
-    "ppv": "https://ppv.st/",
-    "streamfree": "https://streamfree.top/",
-    "daddylive": "https://dlstreams.pk/",
     "ak47live": "https://fawasp.pages.dev/playlist.txt",
+    "streamfree": "https://streamfree.top/",
+    "ppv": "https://ppv.st/",
+    "daddylive": "https://dlstreams.pk/",
 }
 NAMES = {
-    "ppv": "PPV.st",
-    "streamfree": "StreamFree",
-    "daddylive": "DaddyLive",
     "ak47live": "Ak47Live",
+    "streamfree": "StreamFree",
+    "ppv": "PPV.st",
+    "daddylive": "DaddyLive",
 }
 AK47_FEEDS = (PROVIDERS["ak47live"], "https://axsp.pages.dev/playlist.txt")
 PPV_FEED = "https://api.ppv.st/api/streams"
 GOLAZO_PAGE = "https://www.cbssports.com/watch/cbs-sports-golazo-network"
 GOLAZO_NAME = "CBS Sports Golazo Network"
+
+MAJOR_FOOTBALL_COMPETITIONS = (
+    (
+        ("england", "english"),
+        (
+            "premier league",
+            "epl",
+            "fa cup",
+            "efl cup",
+            "efl cup carabao cup",
+            "league cup",
+            "football league cup",
+            "carabao cup",
+            "carling cup",
+            "capital one cup",
+            "community shield",
+            "fa community shield",
+            "efl trophy",
+            "football league trophy",
+            "vertu trophy",
+        ),
+    ),
+    (
+        ("spain", "spanish"),
+        (
+            "la liga",
+            "laliga",
+            "la liga ea sports",
+            "laliga ea sports",
+            "copa del rey",
+            "supercopa de espana",
+        ),
+    ),
+    (
+        ("italy", "italian"),
+        ("serie a", "serie a enilive", "coppa italia", "supercoppa italiana"),
+    ),
+    (
+        ("germany", "german"),
+        ("bundesliga", "1 bundesliga", "dfb pokal", "dfl supercup", "franz beckenbauer supercup"),
+    ),
+    (
+        ("france", "french"),
+        (
+            "ligue 1",
+            "ligue 1 mcdonalds",
+            "ligue 1 mcdonald s",
+            "coupe de france",
+            "trophee des champions",
+        ),
+    ),
+    (
+        ("uefa", "europe", "europe uefa", "european"),
+        (
+            "champions league",
+            "ucl",
+            "europa league",
+            "uel",
+            "conference league",
+            "europa conference league",
+            "uecl",
+            "uefa super cup",
+            "uefa supercup",
+        ),
+    ),
+)
+
+NBA_TEAMS = (
+    "atlanta hawks",
+    "boston celtics",
+    "brooklyn nets",
+    "charlotte hornets",
+    "chicago bulls",
+    "cleveland cavaliers",
+    "dallas mavericks",
+    "denver nuggets",
+    "detroit pistons",
+    "golden state warriors",
+    "houston rockets",
+    "indiana pacers",
+    "los angeles clippers",
+    "la clippers",
+    "los angeles lakers",
+    "la lakers",
+    "memphis grizzlies",
+    "miami heat",
+    "milwaukee bucks",
+    "minnesota timberwolves",
+    "new orleans pelicans",
+    "new york knicks",
+    "oklahoma city thunder",
+    "orlando magic",
+    "philadelphia 76ers",
+    "phoenix suns",
+    "portland trail blazers",
+    "sacramento kings",
+    "san antonio spurs",
+    "toronto raptors",
+    "utah jazz",
+    "washington wizards",
+)
+
+
+def competition_words(value):
+    text = unicodedata.normalize("NFKD", str(value or "").casefold())
+    return re.sub(
+        r"[^a-z0-9]+", " ", "".join(c for c in text if not unicodedata.combining(c))
+    ).strip()
+
+
+def is_osceola_magic(title):
+    return bool(re.search(r"\bosceola magic\b", competition_words(title)))
+
+
+def is_nba_event(league, title, context=""):
+    """Accept NBA events and Osceola Magic games from the G League."""
+    label = competition_words(league)
+    metadata = competition_words(f"{league or ''} {context} {title}")
+    if re.search(r"\b(?:wnba|ncaa\w*|2k|wnbl|nbl|academy)\b", metadata):
+        return False
+    osceola = is_osceola_magic(title)
+    if re.search(r"\b(?:g league|gleague)\b", metadata):
+        return osceola
+    if label in ("", "basketball") and osceola:
+        return True
+    if re.search(r"\bcollege\b", metadata):
+        return False
+    if re.search(r"\bnba\b", metadata):
+        return True
+    # Older StreamFree entries sometimes omit the league. Two full NBA team
+    # names identify the matchup without treating every basketball game as NBA.
+    if label in ("", "basketball"):
+        name = f" {competition_words(title)} "
+        return sum(f" {team} " in name for team in NBA_TEAMS) >= 2
+    return False
+
+
+def is_major_football(league, title):
+    """Identify the selected senior European competitions from provider labels."""
+    label = competition_words(league)
+    name = competition_words(title)
+    if re.search(r"\b(?:u|under)\s*\d{1,2}s?\b|\b(?:youth|academy|reserves?)\b", f"{label} {name}"):
+        return False
+    if label in ("", "football", "soccer", "all soccer events") and ":" in str(title):
+        label = competition_words(str(title).split(":", 1)[0])
+    label = re.sub(
+        r"\s+(?:qualifiers?|qualification|qualifying(?: round)?|group stage|league phase|"
+        r"knockout stage|round of \d+|play offs?|playoffs?|quarter finals?|semi finals?|final)$",
+        "",
+        label,
+    )
+    for regions, competitions in MAJOR_FOOTBALL_COMPETITIONS:
+        if label in competitions:
+            return True
+        if any(
+            label.removeprefix(region + " ") in competitions
+            or label.removesuffix(" " + region) in competitions
+            for region in regions
+        ):
+            return True
+    return False
 
 
 def public_https(value):
@@ -64,6 +226,8 @@ def timestamp(value, divisor=1):
 
 
 def event(provider, identifier, title, starts_at, league="", sport="football", **extra):
+    if sport == "basketball" and competition_words(league) in ("", "basketball"):
+        league = "NBA G League" if is_osceola_magic(title) else "NBA"
     return {
         "id": hashlib.sha256(f"{provider}:{sport}:{identifier}".encode()).hexdigest()[:24],
         "provider": provider,
@@ -72,6 +236,7 @@ def event(provider, identifier, title, starts_at, league="", sport="football", *
         "starts_at": starts_at,
         "league": str(league or "Football"),
         "page_url": PROVIDERS[provider],
+        "major_competition": sport == "football" and is_major_football(league, title),
         **extra,
     }
 
@@ -88,17 +253,25 @@ def parse_ppv(data):
         if not isinstance(group, dict):
             continue
         category = group.get("category")
-        if category not in ("Football", "Basketball"):
+        if not isinstance(category, str):
+            continue
+        sport = {
+            "Football": "football",
+            "Basketball": "basketball",
+            "American Football": "nfl",
+        }.get(category)
+        if sport is None:
             continue
         rows = group.get("streams")
         if not isinstance(rows, list):
             raise TypeError("Unexpected PPV.st category format")
-        sport = "football" if category == "Football" else "basketball"
         for row in rows:
             if not isinstance(row, dict) or row.get("always_live"):
                 continue
             slug, title, league = row.get("uri_name"), row.get("name"), row.get("tag")
-            if sport == "basketball" and league != "NBA":
+            if sport == "basketball" and not is_nba_event(league, title, str(slug or "")):
+                continue
+            if sport == "nfl" and league != "NFL":
                 continue
             if not isinstance(title, str) or not title.strip():
                 continue
@@ -127,17 +300,21 @@ def parse_streamfree(data):
         if not isinstance(row, dict) or not row.get("stream_key") or not row.get("name"):
             continue
         category = row.get("category")
-        sport = {"soccer": "football", "basketball": "basketball"}.get(category)
+        sport = {"soccer": "football", "basketball": "basketball", "football": "nfl"}.get(category)
         if sport is None:
             continue
         key = str(row["stream_key"])
+        if sport == "basketball" and not is_nba_event(row.get("league"), row["name"], key):
+            continue
+        if sport == "nfl" and (row.get("league") != "NFL" or key.casefold() == "redzone"):
+            continue
         result.append(
             event(
                 "streamfree",
                 key,
                 row["name"],
                 timestamp(row.get("match_timestamp")),
-                row.get("league") or ("NBA" if sport == "basketball" else "Football"),
+                row.get("league"),
                 sport=sport,
                 key=key,
                 page_url=f"https://streamfree.top/player/{category}/{quote(key, safe='')}",
@@ -169,7 +346,7 @@ def parse_golazo(html):
 
 
 def parse_daddylive(html, now=None):
-    """Parse public football and NBA schedule cards, retaining their channel links."""
+    """Parse public soccer, NBA and NFL schedule cards, retaining their channel links."""
     soup = BeautifulSoup(html, "html.parser")
     days = soup.select(".schedule__day")
     if not days:
@@ -200,8 +377,10 @@ def parse_daddylive(html, now=None):
             label = heading.get_text(" ", strip=True) if heading else ""
             if "⚽" in label or "soccer" in label.lower():
                 sport = "football"
-            elif label.startswith("NBA Basketball"):
+            elif re.search(r"\b(?:basketball|nba|g league|gleague)\b", competition_words(label)):
                 sport = "basketball"
+            elif re.search(r"\bNFL\b", label, re.IGNORECASE):
+                sport = "nfl"
             else:
                 continue
             previous = None
@@ -219,21 +398,30 @@ def parse_daddylive(html, now=None):
                     )
                 except ValueError:
                     continue
-                # NBA headings describe the US evening, even when every game
+                # NBA and NFL headings describe the US evening, even when every game
                 # begins after midnight UK time. Soccer can begin in the morning.
-                if kickoff.hour < 6 and (sport == "basketball" or previous and previous.hour >= 18):
+                if kickoff.hour < 6 and (
+                    sport in ("basketball", "nfl") or previous and previous.hour >= 18
+                ):
                     day_offset = 1
                 previous = kickoff
                 start = datetime.combine(date + timedelta(days=day_offset), kickoff, tzinfo=zone)
                 title = re.sub(
-                    r"[⚽🏀🏴\U0001F1E6-\U0001F1FF\U000E0020-\U000E007F\uFE0F]",
+                    r"[⚽🏀🏈🏴\U0001F1E6-\U0001F1FF\U000E0020-\U000E007F\uFE0F]",
                     "",
                     title_node.get_text(" ", strip=True),
                 )
                 title = " ".join(title.split())
                 league, sep, name = title.partition(" : ")
                 if not sep:
-                    name, league = title, "NBA" if sport == "basketball" else "Football"
+                    name = title
+                    league = (
+                        "NFL"
+                        if sport == "nfl"
+                        else label.replace("⚽", "").replace("🏀", "").strip()
+                    )
+                if sport == "basketball" and not is_nba_event(league, name, label):
+                    continue
                 channels = []
                 for link in row.select(".schedule__channels a[href]"):
                     url = public_https(urljoin(PROVIDERS["daddylive"], link["href"]))
@@ -252,8 +440,15 @@ def parse_daddylive(html, now=None):
                     continue
                 key = (sport, start.timestamp(), name.casefold())
                 if key in matches:
-                    known = {channel["url"] for channel in matches[key]["channels"]}
-                    matches[key]["channels"].extend(c for c in channels if c["url"] not in known)
+                    match = matches[key]
+                    known = {channel["url"] for channel in match["channels"]}
+                    match["channels"].extend(c for c in channels if c["url"] not in known)
+                    if (
+                        sport == "football"
+                        and not match["major_competition"]
+                        and is_major_football(league, name)
+                    ):
+                        match.update(league=league, major_competition=True)
                     continue
                 matches[key] = event(
                     "daddylive",
@@ -285,14 +480,20 @@ def parse_ak47live(text):
             title = name_match[1].strip() if name_match else metadata.rsplit(",", 1)[-1].strip()
             metadata = None
             league = group.casefold()
-            if league in ("nba", "nba basketball"):
+            if is_nba_event(group, title):
                 sport = "basketball"
-            elif re.search(
-                r"\bsoccer\b|premier league|champions league|europa league|conference league|"
-                r"fa cup|efl cup|la liga|serie a|bundesliga|ligue 1|a-league|"
-                r"eredivisie|\bmls\b|\bcopa\b|friendly match|world cup",
-                league,
-            ) or league in ("football", "football soccer"):
+            elif re.search(r"\bnfl\b", league):
+                sport = "nfl"
+            elif (
+                is_major_football(group, title)
+                or re.search(
+                    r"\bsoccer\b|premier league|champions league|europa league|conference league|"
+                    r"fa cup|efl cup|la liga|serie a|bundesliga|ligue 1|a-league|"
+                    r"eredivisie|\bmls\b|\bcopa\b|friendly match|world cup",
+                    league,
+                )
+                or league in ("football", "football soccer")
+            ):
                 sport = "football"
             else:
                 continue
@@ -393,7 +594,7 @@ def streamfree_page_sources(html, match):
             values[name] = json.loads(raw)
         except (ValueError, RecursionError):
             continue
-    category = "soccer" if match["sport"] == "football" else "basketball"
+    category = {"football": "soccer", "basketball": "basketball", "nfl": "football"}[match["sport"]]
     if values.get("STREAM_KEY") != match["key"] or values.get("CATEGORY") != category:
         return [], []
     direct = values.get("INITIAL_SOURCES")

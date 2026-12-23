@@ -1,6 +1,6 @@
 # Matchday
 
-A personal football and NBA viewer using Python, FastAPI, uv, and a native HTML video player.
+A personal football, NBA and NFL viewer using Python, FastAPI, uv, and a native HTML video player.
 Provider pages are never embedded in the viewing browser. Python discovers an HLS stream in an
 isolated Chromium session, then relays its playlists and video data to the local player.
 
@@ -83,7 +83,22 @@ channel. It uses the same video player, buffer settings and health display as ot
 streams. The channel can start even if fixture providers are unavailable. Broadcast ads
 may play. If the feed is unavailable, **Visit provider website** opens the CBS player.
 
-StreamFree, PPV.st and DaddyLive list soccer and NBA games. PPV.st replaces the closed Streamed feed.
+Choose **NFL** for professional American football games, with Seattle Seahawks listings
+highlighted at the top. The schedule groups available matches by provider in priority order
+on every sport tab. Ak47Live comes first, followed by StreamFree, PPV.st and DaddyLive.
+The provider filter narrows the schedule to a single provider.
+
+The **NBA** tab accepts NBA games and NBA-branded events such as All-Star weekend,
+the three-point contest and slam dunk contest, plus Osceola Magic G League games.
+College basketball, the WNBA, other G League teams' games and other basketball competitions
+are excluded.
+**All football** focuses on the Premier League, La Liga, Serie A, Bundesliga, Ligue 1,
+the UEFA Champions League, Europa League, Conference League and major senior domestic
+cups in the five countries. English cups include the FA Cup, EFL Cup (Carabao/Carling Cup),
+EFL Trophy and Community Shield. Youth and reserve fixtures, including U19 and U21 teams
+playing in senior cups, are excluded. The **Arsenal** tab finds Arsenal listings by team name.
+
+StreamFree, PPV.st and DaddyLive list soccer, NBA and NFL games. PPV.st replaces the closed Streamed feed.
 Its **Watch on PPV.st** links open the match on the provider's site in a new tab.
 Select **DaddyLive (experimental)** in the provider filter to find its scheduled matches and advertised
 channel choices. Each channel uses the normal discovery and relay process. In-app playback is experimental. A listed channel
@@ -94,7 +109,7 @@ the existing playback deadline. It verifies an HLS media playlist and a complete
 segment before accepting a feed. A provider's denied media request is reported as an error.
 The NBA schedule treats after-midnight UK times as part of the previous US evening.
 
-Select **Ak47Live** to browse football and NBA entries from its public M3U playlists.
+Select **Ak47Live** to browse football, NBA and NFL entries from its public M3U playlists.
 These are live listings without scheduled kickoff times. Matchday accepts compatible
 HTTPS HLS entries and checks the video before opening it in the existing player.
 Matches available only through unsupported streams will be absent. Ak47Live uses the
