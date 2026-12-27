@@ -539,6 +539,8 @@ async def fetch(client, url, as_json=True):
 
 def failure(exc):
     if isinstance(exc, httpx.HTTPStatusError):
+        if exc.response.status_code == 451:
+            return "Feed unavailable for legal reasons (HTTP 451)"
         return f"Provider returned HTTP {exc.response.status_code}"
     if isinstance(exc, httpx.TimeoutException):
         return "Provider timed out"
@@ -575,7 +577,7 @@ async def load_provider(client, provider):
                 if match is not row:
                     urls = {channel["url"] for channel in match["channels"]}
                     match["channels"].extend(c for c in row["channels"] if c["url"] not in urls)
-        if len(failures) == len(feeds):
+        if failures and not matches:
             raise failures[0]
         return list(matches.values())
     raise ValueError("Unknown provider")

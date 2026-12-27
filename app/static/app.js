@@ -6,7 +6,7 @@ const golazo = {
   id: 'golazo', provider: 'golazo', sport: 'football', title: 'CBS Sports Golazo Network',
   page_url: 'https://www.cbssports.com/watch/cbs-sports-golazo-network',
 };
-let matches = [], sportView = 'arsenal', selected = null, sources = [], sourceIndex = 0;
+let matches = [], providers = [], sportView = 'arsenal', selected = null, sources = [], sourceIndex = 0;
 let selectionRequest = 0, listingRequest = 0;
 let playbackRequest = 0;
 let activeSession = null;
@@ -57,6 +57,11 @@ function renderMatches() {
   $('matches').replaceChildren();
   $('result-count').textContent = `${filtered.length} listing${filtered.length === 1 ? '' : 's'} · availability varies by source`;
   if (!filtered.length) {
+    const unavailable = providers.find(status => status.id === provider && status.error);
+    if (unavailable) {
+      $('matches').append(element('div', 'empty', `${unavailable.name} · ${unavailable.error}`));
+      return;
+    }
     const gameType = {nba: 'NBA games', nfl: 'NFL games', football: 'major European football matches'};
     const box = element('div', 'empty', sportView === 'arsenal'
       ? 'No Arsenal matches in the current provider listings. These feeds are not a complete season schedule.'
@@ -152,9 +157,10 @@ async function loadMatches() {
     const data = await getJSON('/api/matches');
     if (request !== listingRequest) return;
     matches = data.matches;
+    providers = data.providers;
     renderMatches();
     $('provider-status').replaceChildren();
-    for (const provider of data.providers) {
+    for (const provider of providers) {
       const link = element('a', `provider-chip${provider.error ? ' error' : ''}`,
         `${provider.name}: ${provider.error || `${provider.count} listings`}`);
       link.href = provider.url;

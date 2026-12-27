@@ -518,10 +518,11 @@ def test_ak47live_starts_direct_hls_without_browser_discovery(monkeypatch, avail
     asyncio.run(scenario())
 
 
-def test_daddylive_alternate_buttons_are_limited_to_the_selected_channel(monkeypatch):
+def test_daddylive_prioritizes_the_selected_channels_advertised_mirror_player(monkeypatch):
     async def scenario():
         service = MediaService()
         clicks = []
+        waits = []
         found = asyncio.get_running_loop().create_future()
         original_wait = asyncio.wait_for
 
@@ -535,6 +536,10 @@ def test_daddylive_alternate_buttons_are_limited_to_the_selected_channel(monkeyp
 
             async def is_visible(self):
                 return True
+
+            async def click(self, **kwargs):
+                clicks.append(self.target)
+                found.set_result(("https://video.example/live.m3u8", {}))
 
         class Buttons:
             first = None
@@ -551,6 +556,8 @@ def test_daddylive_alternate_buttons_are_limited_to_the_selected_channel(monkeyp
                     Button("https://other.example/hub/stream-10.php"),
                     Button("https://dlstreams.pk/hub/stream-11.php"),
                     Button("https://dlstreams.pk/plus/stream-10.php"),
+                    Button("https://dlstreams.pk/player/stream-11.php"),
+                    Button("https://dlstreams.pk/player/stream-10.php"),
                 ]
 
         class Page:
@@ -560,18 +567,15 @@ def test_daddylive_alternate_buttons_are_limited_to_the_selected_channel(monkeyp
                 assert selector == "button[data-url]"
                 return Buttons()
 
-            async def goto(self, target, **kwargs):
-                clicks.append(target)
-                assert kwargs["referer"] == self.url
-                found.set_result(("https://video.example/live.m3u8", {}))
-
         async def quick_wait(awaitable, timeout):
+            waits.append(timeout)
             return await original_wait(awaitable, min(timeout, 0.01))
 
         monkeypatch.setattr(asyncio, "wait_for", quick_wait)
         try:
             await service.try_daddylive_players(Page(), found)
-            assert clicks == ["https://dlstreams.pk/plus/stream-10.php"]
+            assert clicks == ["https://dlstreams.pk/player/stream-10.php"]
+            assert waits == [2.2, 6]
             assert found.done()
         finally:
             await service.close()

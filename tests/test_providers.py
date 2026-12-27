@@ -6,6 +6,7 @@ import pytest
 from app.main import Catalog
 from app.providers import (
     AK47_FEEDS,
+    failure,
     is_major_football,
     load_provider,
     parse_ak47live,
@@ -286,6 +287,22 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
                 f"https://streamfree.top/player/basketball/{key}"
             )
             assert len(calls) == 6
+
+    run(scenario())
+
+
+def test_ak47live_reports_blocked_feed_when_backup_is_empty():
+    def handler(request):
+        if str(request.url) == AK47_FEEDS[0]:
+            return httpx.Response(451)
+        assert str(request.url) == AK47_FEEDS[1]
+        return httpx.Response(200, text="#EXTM3U\n")
+
+    async def scenario():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            with pytest.raises(httpx.HTTPStatusError) as exc:
+                await load_provider(client, "ak47live")
+            assert failure(exc.value) == "Feed unavailable for legal reasons (HTTP 451)"
 
     run(scenario())
 

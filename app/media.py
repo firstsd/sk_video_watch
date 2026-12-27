@@ -314,7 +314,7 @@ class MediaService:
         buttons = page.locator("button[data-url]")
         try:
             await buttons.first.wait_for(state="attached", timeout=2500)
-            alternatives = []
+            alternatives = {}
             for button in await buttons.all():
                 target = public_https(await button.get_attribute("data-url"))
                 if not target or urlsplit(target).hostname != "dlstreams.pk":
@@ -324,24 +324,28 @@ class MediaService:
                     urlsplit(target).path,
                 ):
                     continue
-                if await button.is_visible() and target not in alternatives:
-                    alternatives.append(target)
+                if await button.is_visible():
+                    alternatives.setdefault(target, button)
         except BrowserError:
             return
-        # Allow the default embedded player to start first. Then open the
-        # other public player pages as advertised on the channel page.
-        for target in [None, *alternatives[1:]]:
+        # Give the default player a chance, then switch through the provider's
+        # controls so the player stays inside its original watch page.
+        alternate_pages = sorted(
+            list(alternatives)[1:],
+            key=lambda target: not urlsplit(target).path.startswith("/player/"),
+        )
+        for target in [None, *alternate_pages]:
             if found.done():
                 return
             if target:
                 try:
-                    await page.goto(
-                        target, referer=page_url.geturl(), wait_until="commit", timeout=1800
-                    )
+                    await alternatives[target].click(timeout=1800)
                 except BrowserError:
                     continue
+            # The mirror loads an additional player frame before requesting HLS.
+            player_wait = 6 if target and urlsplit(target).path.startswith("/player/") else 2.2
             try:
-                await asyncio.wait_for(asyncio.shield(found), timeout=2.2)
+                await asyncio.wait_for(asyncio.shield(found), timeout=player_wait)
                 return
             except TimeoutError:
                 continue
