@@ -27,7 +27,7 @@ from playwright.async_api import Error as BrowserError
 from playwright.async_api import async_playwright
 
 from app.playback import read_seconds
-from app.providers import GOLAZO_PAGE, fetch, parse_golazo, public_https
+from app.providers import GOLAZO_PAGE, STREAMFREE_HOSTS, fetch, parse_golazo, public_https
 from app.reserve import SegmentReserve, live_segments
 
 
@@ -402,7 +402,7 @@ class MediaService:
                     destination = urlsplit(url)
                     host = destination.hostname
                     if route.request.resource_type in ("image", "font") or (
-                        host in ("streamfree.top", "strmfree.st")
+                        host in STREAMFREE_HOSTS
                         and destination.path in ("/analytics.js", "/ad.html")
                     ):
                         await route.abort()

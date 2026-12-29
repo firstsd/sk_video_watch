@@ -218,28 +218,34 @@ def test_streamfree_mixed_feed_keeps_soccer_and_basketball_separate():
     )
     soccer, basketball, nfl = rows
     assert soccer["sport"] == "football"
-    assert soccer["page_url"] == "https://streamfree.top/player/soccer/shared-key"
+    assert soccer["page_url"] == "https://strmfree.st/player/soccer/shared-key"
     assert basketball["sport"] == "basketball"
     assert basketball["league"] == "NBA"
     assert basketball["starts_at"] == 1793228400
-    assert basketball["page_url"] == "https://streamfree.top/player/basketball/shared-key"
+    assert basketball["page_url"] == "https://strmfree.st/player/basketball/shared-key"
     assert nfl["sport"] == "nfl"
     assert nfl["league"] == "NFL"
-    assert nfl["page_url"] == "https://streamfree.top/player/football/shared-key"
+    assert nfl["page_url"] == "https://strmfree.st/player/football/shared-key"
     assert len({match["id"] for match in rows}) == 3
 
 
 @pytest.mark.parametrize("structured", [False, True])
-def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured):
+@pytest.mark.parametrize("primary_online", [True, False])
+def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured, primary_online):
     key = "charlotte-hornets-vs-washington-wizards"
-    embed = f"https://strmfree.st/embed/basketball/{key}1080p"
+    embed = f"https://strmfree.pk/embed/basketball/{key}1080p"
+    active_host = "strmfree.st" if primary_online else "strmfree.pk"
     calls = []
 
     def handler(request):
         calls.append(str(request.url))
         if request.url.host == "api.ppv.st":
             return httpx.Response(503)
-        if request.url.host == "streamfree.top":
+        if request.url.host == "streamfree.top" or (
+            request.url.host == "strmfree.st" and not primary_online
+        ):
+            raise httpx.ConnectError("DNS lookup failed", request=request)
+        if request.url.host == active_host:
             if request.url.path == "/api/v1/streams":
                 assert not request.url.query
                 return httpx.Response(
@@ -281,12 +287,10 @@ def test_catalog_loads_streamfree_basketball_and_resolves_its_player(structured)
                 "StreamFree · Source 1 · FHD" if structured else "StreamFree · Source 1"
             )
             assert source["discovery_url"] == (
-                f"https://streamfree.top/embed/basketball/{key}1080p?autostart=1"
+                f"https://{active_host}/embed/basketball/{key}1080p?autostart=1"
             )
-            assert source["discovery_referer"] == (
-                f"https://streamfree.top/player/basketball/{key}"
-            )
-            assert len(calls) == 6
+            assert source["discovery_referer"] == (f"https://{active_host}/player/basketball/{key}")
+            assert len(calls) == (6 if primary_online else 7)
 
     run(scenario())
 
@@ -325,7 +329,7 @@ def test_catalog_partial_failure_and_cache():
                     },
                 ),
             )
-        if request.url.host == "streamfree.top":
+        if request.url.host == "strmfree.st":
             return httpx.Response(503)
         if request.url.host == "dlstreams.pk":
             return httpx.Response(200, text='<div class="schedule__day"></div>')
@@ -394,9 +398,7 @@ def test_streamfree_quality_sources_keep_both_players_and_reject_invalid_urls():
         assert second["label"] == "StreamFree · Source 2 · SD"
         for stream, original in zip((first, second), embeds[:2]):
             assert stream["url"] == original["url"]
-            assert stream["discovery_url"] == (
-                original["url"].replace("strmfree.st", "streamfree.top") + "?autostart=1"
-            )
+            assert stream["discovery_url"] == (original["url"] + "?autostart=1")
             assert stream["discovery_referer"] == match["page_url"]
             assert len(stream["id"]) == 24
         assert first["id"] != second["id"]
@@ -435,7 +437,7 @@ def test_streamfree_uses_own_mirror_and_autoplay_for_discovery():
         first, second, external = data["streams"]
         assert first["url"] == embeds[0]
         assert first["discovery_url"] == (
-            "https://streamfree.top/embed/soccer/arsenal-vs-fleetwood-town1080p?autostart=1"
+            "https://strmfree.st/embed/soccer/arsenal-vs-fleetwood-town1080p?autostart=1"
         )
         assert first["discovery_referer"] == match["page_url"]
         assert second["discovery_url"].endswith("?token=one&token=two&autostart=1")

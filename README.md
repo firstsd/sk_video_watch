@@ -337,5 +337,5 @@ rejection, DNS pinning/redirect checks, unknown resource rejection, and refusal 
 Live playback requires a separate browser check; successful listing retrieval is not evidence
 that a stream works. No Arsenal broadcast or full-match reliability claim is implied by unit tests.
 
-References: [PPV.st schedule](https://api.ppv.st/api/streams), [StreamFree API](https://streamfree.top/api),
+References: [PPV.st schedule](https://api.ppv.st/api/streams), [StreamFree API](https://strmfree.st/api),
 [hls.js](https://github.com/video-dev/hls.js), [uv projects](https://docs.astral.sh/uv/guides/projects/).

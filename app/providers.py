@@ -15,9 +15,14 @@ from zoneinfo import ZoneInfo
 import httpx
 from bs4 import BeautifulSoup
 
+# StreamFree's embed currently recognizes the .st watch page for autoplay.
+STREAMFREE_ORIGIN = "https://strmfree.st"
+STREAMFREE_FALLBACK_ORIGIN = "https://strmfree.pk"
+STREAMFREE_HOSTS = ("strmfree.pk", "strmfree.st", "streamfree.top")
+
 PROVIDERS = {
     "ak47live": "https://fawasp.pages.dev/playlist.txt",
-    "streamfree": "https://streamfree.top/",
+    "streamfree": f"{STREAMFREE_ORIGIN}/",
     "ppv": "https://ppv.st/",
     "daddylive": "https://dlstreams.pk/",
 }
@@ -292,7 +297,7 @@ def parse_ppv(data):
     return list(matches.values())
 
 
-def parse_streamfree(data):
+def parse_streamfree(data, *, origin=STREAMFREE_ORIGIN):
     if not isinstance(data, dict) or not isinstance(data.get("streams"), list):
         raise TypeError("Unexpected stream listing response")
     result = []
@@ -317,7 +322,7 @@ def parse_streamfree(data):
                 row.get("league"),
                 sport=sport,
                 key=key,
-                page_url=f"https://streamfree.top/player/{category}/{quote(key, safe='')}",
+                page_url=f"{origin}/player/{category}/{quote(key, safe='')}",
             )
         )
     return result
@@ -553,7 +558,14 @@ async def load_provider(client, provider):
     if provider == "ppv":
         return parse_ppv(await fetch(client, PPV_FEED))
     if provider == "streamfree":
-        return parse_streamfree(await fetch(client, "https://streamfree.top/api/v1/streams"))
+        origin = STREAMFREE_ORIGIN
+        try:
+            data = await fetch(client, f"{origin}/api/v1/streams")
+        except httpx.RequestError:
+            # Keep source lookup and watch links on the mirror that supplied the listing.
+            origin = STREAMFREE_FALLBACK_ORIGIN
+            data = await fetch(client, f"{origin}/api/v1/streams")
+        return parse_streamfree(data, origin=origin)
     if provider == "daddylive":
         return parse_daddylive(await fetch(client, PROVIDERS[provider], as_json=False))
     if provider == "ak47live":
@@ -632,9 +644,7 @@ def streamfree_sources(entries, match, *, backup=False):
         if backup:
             # The provider loads each third-party player unchanged.
             stream.update(backup=True, discovery_referer=match["page_url"])
-        elif parts.hostname in ("strmfree.st", "streamfree.top") and parts.path.startswith(
-            "/embed/"
-        ):
+        elif parts.hostname in STREAMFREE_HOSTS and parts.path.startswith("/embed/"):
             page = urlsplit(match["page_url"])
             query = [
                 item
@@ -654,7 +664,7 @@ async def resolve_streamfree(client, match):
     key = quote(match["key"], safe="")
     warnings = []
     try:
-        data = await fetch(client, f"https://streamfree.top/api/v1/sources/{key}")
+        data = await fetch(client, urljoin(match["page_url"], f"/api/v1/sources/{key}"))
         if isinstance(data, dict) and isinstance(data.get("sources"), list):
             streams = streamfree_sources(data["sources"], match)
             if streams:
