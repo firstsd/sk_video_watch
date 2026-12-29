@@ -30,6 +30,8 @@ from app.playback import read_seconds
 from app.providers import GOLAZO_PAGE, STREAMFREE_HOSTS, fetch, parse_golazo, public_https
 from app.reserve import SegmentReserve, live_segments
 
+DADDYLIVE_PLAYER_CHECK_SECONDS = 12
+
 
 def browser_environment():
     """Use optional project-local runtime libraries installed without sudo."""
@@ -305,6 +307,8 @@ class MediaService:
 
     async def try_daddylive_players(self, page, found):
         """Visit the public player pages advertised by the selected channel."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + DADDYLIVE_PLAYER_CHECK_SECONDS
         page_url = urlsplit(page.url)
         if page_url.hostname != "dlstreams.pk" or page_url.path != "/watch.php":
             return
@@ -334,18 +338,26 @@ class MediaService:
             list(alternatives)[1:],
             key=lambda target: not urlsplit(target).path.startswith("/player/"),
         )
-        for target in [None, *alternate_pages]:
-            if found.done():
+        for index, target in enumerate([None, *alternate_pages]):
+            started = loop.time()
+            remaining = deadline - started
+            if found.done() or remaining <= 0:
                 return
+            # Preserve extra time for the nested mirror while giving later players
+            # time to start. A button click uses part of its own player's time.
+            later_players = len(alternate_pages) - index
+            reserved = later_players * min(0.7, remaining / (later_players + 1))
+            preferred = 6 if target and urlsplit(target).path.startswith("/player/") else 2.2
+            slot = min(preferred, remaining - reserved)
             if target:
                 try:
-                    await alternatives[target].click(timeout=1800)
+                    await alternatives[target].click(timeout=min(1800, slot * 1000))
                 except BrowserError:
                     continue
-            # The mirror loads an additional player frame before requesting HLS.
-            player_wait = 6 if target and urlsplit(target).path.startswith("/player/") else 2.2
             try:
-                await asyncio.wait_for(asyncio.shield(found), timeout=player_wait)
+                await asyncio.wait_for(
+                    asyncio.shield(found), timeout=max(0, started + slot - loop.time())
+                )
                 return
             except TimeoutError:
                 continue
@@ -485,7 +497,7 @@ class MediaService:
                 try:
                     if source.get("daddylive"):
                         with suppress(TimeoutError):
-                            async with asyncio.timeout(12):
+                            async with asyncio.timeout(DADDYLIVE_PLAYER_CHECK_SECONDS):
                                 await self.try_daddylive_players(page, found)
                         if not found.done() and daddy_checking:
                             with suppress(TimeoutError):

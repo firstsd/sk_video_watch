@@ -518,13 +518,16 @@ def test_ak47live_starts_direct_hls_without_browser_discovery(monkeypatch, avail
     asyncio.run(scenario())
 
 
-def test_daddylive_prioritizes_the_selected_channels_advertised_mirror_player(monkeypatch):
+@pytest.mark.parametrize("working_player", ["player", "hub"])
+def test_daddylive_reaches_advertised_players_within_the_deadline(monkeypatch, working_player):
     async def scenario():
         service = MediaService()
         clicks = []
         waits = []
-        found = asyncio.get_running_loop().create_future()
-        original_wait = asyncio.wait_for
+        loop = asyncio.get_running_loop()
+        found = loop.create_future()
+        elapsed = 0.0
+        working_url = f"https://dlstreams.pk/{working_player}/stream-10.php"
 
         class Button:
             def __init__(self, target):
@@ -539,7 +542,8 @@ def test_daddylive_prioritizes_the_selected_channels_advertised_mirror_player(mo
 
             async def click(self, **kwargs):
                 clicks.append(self.target)
-                found.set_result(("https://video.example/live.m3u8", {}))
+                if self.target == working_url:
+                    found.set_result(("https://video.example/live.m3u8", {}))
 
         class Buttons:
             first = None
@@ -558,6 +562,10 @@ def test_daddylive_prioritizes_the_selected_channels_advertised_mirror_player(mo
                     Button("https://dlstreams.pk/plus/stream-10.php"),
                     Button("https://dlstreams.pk/player/stream-11.php"),
                     Button("https://dlstreams.pk/player/stream-10.php"),
+                    Button("https://dlstreams.pk/cast/stream-10.php"),
+                    Button("https://dlstreams.pk/watch/stream-10.php"),
+                    Button("https://dlstreams.pk/casting/stream-10.php"),
+                    Button("https://dlstreams.pk/hub/stream-10.php"),
                 ]
 
         class Page:
@@ -568,15 +576,24 @@ def test_daddylive_prioritizes_the_selected_channels_advertised_mirror_player(mo
                 return Buttons()
 
         async def quick_wait(awaitable, timeout):
+            nonlocal elapsed
             waits.append(timeout)
-            return await original_wait(awaitable, min(timeout, 0.01))
+            if found.done():
+                return await awaitable
+            awaitable.cancel()
+            elapsed += timeout
+            raise TimeoutError
 
+        monkeypatch.setattr(loop, "time", lambda: elapsed)
         monkeypatch.setattr(asyncio, "wait_for", quick_wait)
         try:
             await service.try_daddylive_players(Page(), found)
-            assert clicks == ["https://dlstreams.pk/player/stream-10.php"]
-            assert waits == [2.2, 6]
-            assert found.done()
+            assert clicks[0] == "https://dlstreams.pk/player/stream-10.php"
+            assert clicks[-1] == working_url
+            assert len(clicks) == (1 if working_player == "player" else 6)
+            assert elapsed < 12
+            assert waits[:2] == pytest.approx([2.2, 6])
+            assert found.result() == ("https://video.example/live.m3u8", {})
         finally:
             await service.close()
 
